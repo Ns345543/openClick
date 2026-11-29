@@ -8,26 +8,52 @@
 </head>
 <body>
   <nav id="toolbar" aria-label="openClick tools">
-    <button id="add-layer" class="tool" type="button" title="Add Adjustment Layer (Shift+click for one layer across selected clips)" aria-label="Add Adjustment Layer">
+    <button
+      id="add-layer"
+      class="tool tool-primary"
+      type="button"
+      title="Add Adjustment Layer&#10;• Click: Layer per selected clip&#10;• Shift+Click: One combined layer&#10;• Alt+Click: Remove selected layers"
+      aria-label="Add Adjustment Layer"
+      data-hint="Click: Layer per clip"
+      data-shift="Shift: Combined layer"
+      data-alt="Alt: Remove layers">
       <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <path d="M12 3.5 20.5 8 12 12.5 3.5 8Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-        <path d="M3.5 12 12 16.5 20.5 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M3.5 16 12 20.5 20.5 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M20 1v5.2M17.4 3.6h5.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        <path d="M12 3.5 20.5 8 12 12.5 3.5 8Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+        <path d="M3.5 12 12 16.5 20.5 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M3.5 16 12 20.5 20.5 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M20 1.2v4.8M17.6 3.6h4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
       </svg>
+      <span class="tool-corner" aria-hidden="true"></span>
     </button>
-    <button id="nest-clips" class="tool" type="button" title="Nested Clips (Shift+click to nest all selected clips into one, Alt+click to unnest all nested clips)" aria-label="Nested Clips">
+    <button
+      id="nest-clips"
+      class="tool"
+      type="button"
+      title="Nested Clips&#10;• Click: Nest each selected clip&#10;• Shift+Click: Nest selection into one&#10;• Alt+Click: Unnest selected or all"
+      aria-label="Nested Clips"
+      data-hint="Click: Nest each clip"
+      data-shift="Shift: Nest into one"
+      data-alt="Alt: Unnest clips">
       <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <rect x="3.25" y="4.25" width="17.5" height="15.5" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <rect x="3.25" y="4.25" width="17.5" height="15.5" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/>
         <rect x="10" y="9.5" width="7.75" height="7" rx="1.2" fill="currentColor"/>
       </svg>
+      <span class="tool-corner" aria-hidden="true"></span>
     </button>
-    <span class="tool-slot" aria-hidden="true"></span>
-    <span class="tool-slot" aria-hidden="true"></span>
-    <span class="tool-slot" aria-hidden="true"></span>
-    <span class="tool-slot" aria-hidden="true"></span>
+    <button
+      id="clip-attributes"
+      class="tool"
+      type="button"
+      title="Clip Effects&#10;• Click: Copy effects from selected clip&#10;• Shift+Click: Paste effects to selected clip(s)&#10;• Alt+Click: Remove effects from selected clip(s)"
+      aria-label="Copy, Paste &amp; Remove Effects">
+      <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <rect x="6" y="4.5" width="12" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        <path d="M9.5 4.5V3.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v1" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        <path d="M9.5 10.5h5M9.5 14h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+      </svg>
+      <span class="tool-corner" aria-hidden="true"></span>
+    </button>
   </nav>
-  <div id="status" class="status" role="status" aria-live="polite" hidden></div>
   <script src="js/main.js"></script>
 </body>
 </html>

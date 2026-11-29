@@ -44,7 +44,8 @@
                 effectCacheKey: "",
                 effectLookup: "",
                 presetKey: "",
-                preset: null
+                preset: null,
+                copiedAttributes: null
             };
         }
         return $.global.__ALC_STATE__;
@@ -84,6 +85,55 @@
         if (typeof mediaType === "string") return mediaType.toLowerCase() === "video";
         if (typeof mediaType === "number") return mediaType === 1;
         return false;
+    }
+
+    function isAudioItem(item) {
+        var mediaType = null;
+        try { mediaType = item.mediaType; } catch (e) { return false; }
+        if (typeof mediaType === "string") return mediaType.toLowerCase() === "audio";
+        if (typeof mediaType === "number") return mediaType === 2;
+        return false;
+    }
+
+    function audioItemsOf(items) {
+        var result = [];
+        var seen = {};
+        for (var i = 0; i < items.length; i++) {
+            if (!isAudioItem(items[i])) continue;
+            var nodeId = "";
+            try { nodeId = String(items[i].nodeId); } catch (eId) { nodeId = ""; }
+            if (nodeId && seen[nodeId]) continue;
+            if (nodeId) seen[nodeId] = true;
+            result.push(items[i]);
+        }
+        return result;
+    }
+
+    function selectedAudioMap(sequence, selectedItems) {
+        var wanted = {};
+        var i;
+        for (i = 0; i < selectedItems.length; i++) {
+            var id = "";
+            try { id = String(selectedItems[i].nodeId); } catch (eId) { id = ""; }
+            if (id) wanted[id] = true;
+        }
+        var found = {};
+        var trackCount = 0;
+        try { trackCount = sequence.audioTracks.numTracks; } catch (eTracks) { trackCount = 0; }
+        for (var t = 0; t < trackCount; t++) {
+            var track = sequence.audioTracks[t];
+            var clipCount = 0;
+            try { clipCount = track.clips.numItems; } catch (eClips) { clipCount = 0; }
+            for (var c = 0; c < clipCount; c++) {
+                var clip = track.clips[c];
+                var clipId = "";
+                try { clipId = String(clip.nodeId); } catch (eClipId) { clipId = ""; }
+                if (clipId && wanted[clipId] && !found[clipId]) {
+                    found[clipId] = { clip: clip, trackIndex: t, position: c };
+                }
+            }
+        }
+        return found;
     }
 
     function videoItemsOf(items) {
@@ -777,14 +827,16 @@
     // found by type and exact tick range rather than by a fixed index. The
     // caller passes the active sequence once per run instead of re-fetching it
     // for every lookup.
-    function findQeClipItem(trackIndex, startTicks, endTicks, qeSequence) {
+    function findQeClipItem(trackIndex, startTicks, endTicks, qeSequence, isAudio) {
         if (typeof qe === "undefined" || !qe) return null;
         if (!qeSequence) {
             try { qeSequence = qe.project.getActiveSequence(); } catch (eSeq) { qeSequence = null; }
         }
         if (!qeSequence) return null;
         var qeTrack = null;
-        try { qeTrack = qeSequence.getVideoTrackAt(trackIndex); } catch (eTrack) { qeTrack = null; }
+        try {
+            qeTrack = isAudio ? qeSequence.getAudioTrackAt(trackIndex) : qeSequence.getVideoTrackAt(trackIndex);
+        } catch (eTrack) { qeTrack = null; }
         if (!qeTrack) return null;
 
         var count = 0;
@@ -795,7 +847,7 @@
             if (!item) continue;
             var type = "";
             try { type = String(item.type); } catch (eType) { continue; }
-            if (type !== "Clip") continue;
+            if (type === "Empty") continue;
             var itemStart = NaN;
             var itemEnd = NaN;
             try {
@@ -804,7 +856,7 @@
             } catch (eTime) {
                 continue;
             }
-            if (itemStart === startTicks && itemEnd === endTicks) return item;
+            if (Math.abs(itemStart - startTicks) <= 1 && Math.abs(itemEnd - endTicks) <= 1) return item;
         }
         return null;
     }
@@ -1184,6 +1236,14 @@
         var trackAdded = false;
         var usedLegacyTransform = false;
         var timeline = null;
+        var acquired = null;
+
+        function cleanupDonor(project) {
+            if (acquired && acquired.importedSequenceItem && project) {
+                try { deleteProjectItem(project, acquired.importedSequenceItem); } catch (eCleanup) {}
+                acquired.importedSequenceItem = null;
+            }
+        }
 
         function restoreInserted() {
             var restored = true;
@@ -1196,6 +1256,7 @@
         }
 
         function fail(code, base) {
+            cleanupDonor(project);
             var restored = restoreInserted();
             if (!restored) return response(false, code, base + " Check the timeline.");
             if (trackAdded) return response(false, code, base + " An empty video track was added.");
@@ -1229,22 +1290,26 @@
             }
 
             var videoSelection = videoItemsOf(selection);
-            if (videoSelection.length === 0) {
-                return response(false, "NOT_VIDEO_CLIP", "Select a video clip, not an audio or other item.");
+            var audioOnlySelection = videoSelection.length === 0 ? audioItemsOf(selection) : [];
+            if (videoSelection.length === 0 && audioOnlySelection.length === 0) {
+                return response(false, "NOT_CLIP", "Select a video or audio clip first.");
             }
 
-            var map = selectedVideoMap(sequence, videoSelection);
+            var targetItems = videoSelection.length > 0 ? videoSelection : audioOnlySelection;
+            var map = videoSelection.length > 0
+                ? selectedVideoMap(sequence, targetItems)
+                : selectedAudioMap(sequence, targetItems);
             var jobs = [];
             var seen = {};
-            for (var s = 0; s < videoSelection.length; s++) {
+            for (var s = 0; s < targetItems.length; s++) {
                 var selectedNodeId = "";
-                try { selectedNodeId = String(videoSelection[s].nodeId); } catch (eSelectedId) { selectedNodeId = ""; }
+                try { selectedNodeId = String(targetItems[s].nodeId); } catch (eSelectedId) { selectedNodeId = ""; }
                 if (selectedNodeId && seen[selectedNodeId]) continue;
                 if (selectedNodeId) seen[selectedNodeId] = true;
 
                 var entry = map[selectedNodeId];
                 if (!entry) {
-                    return response(false, "NOT_VIDEO_CLIP", "Select video clips from the timeline and try again.");
+                    return response(false, "NOT_CLIP", "Select clips from the timeline and try again.");
                 }
 
                 var startTicks = ticksOf(entry.clip.start);
@@ -1255,14 +1320,14 @@
                 }
 
                 jobs.push({
-                    trackIndex: entry.trackIndex,
+                    trackIndex: videoSelection.length > 0 ? entry.trackIndex : -1,
                     startTicks: startTicks,
                     endTicks: endTicks,
                     durationTicks: durationTicks
                 });
             }
             if (jobs.length === 0) {
-                return response(false, "NOT_VIDEO_CLIP", "Select a video clip, not an audio or other item.");
+                return response(false, "NOT_CLIP", "Select a video or audio clip first.");
             }
 
             // Insert lower tracks first so every later search sees the layers
@@ -1297,7 +1362,7 @@
                 return response(false, "PRESET_MISSING", "The Transform(openClick) preset file is missing or unreadable. Nothing was changed.");
             }
 
-            var acquired = acquireAdjustmentItem(project, sequence, donorHint);
+            acquired = acquireAdjustmentItem(project, sequence, donorHint);
             if (!acquired.ok) {
                 return response(false, acquired.code, acquired.message);
             }
@@ -1397,13 +1462,13 @@
                     };
                 })(targetTrack, targetIndex, job.startTicks, job.endTicks);
 
-                var replaceLayer = (function (track, startTicks, endTicks) {
+                var replaceLayer = (function (track, trackIdx, startTicks, endTicks) {
                     return function () {
-                        if (!rollbackLayer(track, startTicks, endTicks, timeline, targetIndex)) return -1;
+                        if (!rollbackLayer(track, startTicks, endTicks, timeline, trackIdx)) return -1;
                         if (!placeLayer()) return -1;
                         return placedPosition;
                     };
-                })(targetTrack, job.startTicks, job.endTicks);
+                })(targetTrack, targetIndex, job.startTicks, job.endTicks);
 
                 if (!placeLayer()) {
                     // A stale cached item is the likely cause; rebuild it on
@@ -1427,21 +1492,20 @@
                 });
             }
 
-            if (acquired.importedSequenceItem) {
-                deleteProjectItem(project, acquired.importedSequenceItem);
-            }
+            cleanupDonor(project);
 
             var note = usedLegacyTransform
                 ? " (preset values applied, but Premiere only offered the legacy Transform effect)"
                 : "";
             if (combined && jobs.length > 1) {
-                return response(true, "OK", "Adjustment layer added across selected clips." + note);
+                return response(true, "OK", "Added 1 adjustment layer across " + jobs.length + " clips." + note);
             }
             if (jobs.length === 1) {
-                return response(true, "OK", "Adjustment layer added." + note);
+                return response(true, "OK", "Added 1 adjustment layer." + note);
             }
-            return response(true, "OK", "Adjustment layers added." + note);
+            return response(true, "OK", "Added " + jobs.length + " adjustment layers." + note);
         } catch (e) {
+            cleanupDonor(project);
             if (!restoreInserted()) {
                 return response(false, "UNEXPECTED_ERROR", "An unexpected error occurred. Check the timeline.");
             }
@@ -1708,6 +1772,30 @@
         return locked;
     }
 
+    function withLockedTracks(tracks, fn) {
+        var saved = [];
+        var count = 0;
+        try { count = tracks.numTracks; } catch (eCount) { count = 0; }
+        var i;
+        for (i = 0; i < count; i++) {
+            var track = tracks[i];
+            var wasLocked = trackIsLocked(track);
+            saved.push({ track: track, locked: wasLocked });
+            if (!wasLocked) {
+                try { track.setLocked(1); } catch (eLock) {}
+            }
+        }
+        try {
+            return fn();
+        } finally {
+            for (i = 0; i < saved.length; i++) {
+                if (!saved[i].locked) {
+                    try { saved[i].track.setLocked(0); } catch (eUnlock) {}
+                }
+            }
+        }
+    }
+
     function nestTrackLabel(type, index) {
         return (type === "video" ? "V" : "A") + (index + 1);
     }
@@ -1752,9 +1840,100 @@
         }
 
         var selected = selectionItems(sequence);
+        if (selected.length === 0) {
+            failNest("NO_SELECTION", "Please select a video or audio clip first.");
+        }
+        var selectedIdMap = {};
+        for (i = 0; i < selected.length; i++) {
+            var sId = clipNodeId(selected[i]);
+            if (sId) selectedIdMap[sId] = true;
+        }
         var selectedVideo = videoItemsOf(selected);
+        var selectedAudioOnly = selectedVideo.length === 0 ? audioItemsOf(selected) : [];
+        if (selectedVideo.length === 0 && selectedAudioOnly.length === 0) {
+            failNest("NOT_CLIP", "Select a video or audio clip first.");
+        }
+
         if (selectedVideo.length === 0) {
-            failNest("NO_SELECTION", "Please select a video clip first.");
+            var aJobs = [];
+            var seenA = {};
+            for (i = 0; i < selectedAudioOnly.length; i++) {
+                var aNodeId = clipNodeId(selectedAudioOnly[i]);
+                if (!aNodeId || seenA[aNodeId]) continue;
+                seenA[aNodeId] = true;
+                var aEntry = byNodeId[aNodeId];
+                if (!aEntry || aEntry.type !== "audio") {
+                    failNest("NOT_CLIP", "Select clips from the timeline and try again.");
+                }
+                if (!isFinite(aEntry.startTicks) || !isFinite(aEntry.endTicks) || aEntry.endTicks <= aEntry.startTicks) {
+                    failNest("UNREADABLE_TIMING", "Could not read a selected clip's timing.");
+                }
+                aJobs.push(aEntry);
+            }
+            if (!aJobs.length) failNest("NOT_CLIP", "Select a video or audio clip first.");
+
+            var aPlans = [];
+            if (combined && aJobs.length > 1) {
+                var aStart = aJobs[0].startTicks;
+                var aEnd = aJobs[0].endTicks;
+                var aDestTrack = aJobs[0].trackIndex;
+                var aIndices = [];
+                var aSet = {};
+                var aSel = {};
+                var aExp = [];
+                for (i = 0; i < aJobs.length; i++) {
+                    if (aJobs[i].startTicks < aStart) aStart = aJobs[i].startTicks;
+                    if (aJobs[i].endTicks > aEnd) aEnd = aJobs[i].endTicks;
+                    if (aJobs[i].trackIndex < aDestTrack) aDestTrack = aJobs[i].trackIndex;
+                    addTrackIndex(aIndices, aSet, aJobs[i].trackIndex);
+                    aSel[aJobs[i].nodeId] = true;
+                }
+                for (i = 0; i < aJobs.length; i++) {
+                    pushExpectedClip(aExp, "audio", aJobs[i].projectItemNodeId, aJobs[i].startTicks, aJobs[i].endTicks, aStart, aEnd);
+                }
+                aPlans.push({
+                    type: "combined",
+                    startTicks: aStart,
+                    endTicks: aEnd,
+                    videoJobs: [],
+                    audioJobs: aJobs,
+                    destVideoTrackIndex: -1,
+                    destAudioTrackIndex: aDestTrack,
+                    videoTrackIndices: [],
+                    videoTrackSet: {},
+                    audioTrackIndices: aIndices,
+                    audioTrackSet: aSet,
+                    selection: aSel,
+                    expected: aExp
+                });
+            } else {
+                for (i = 0; i < aJobs.length; i++) {
+                    var aj = aJobs[i];
+                    var sAIdx = [];
+                    var sASet = {};
+                    var sASel = {};
+                    var sAExp = [];
+                    addTrackIndex(sAIdx, sASet, aj.trackIndex);
+                    sASel[aj.nodeId] = true;
+                    pushExpectedClip(sAExp, "audio", aj.projectItemNodeId, aj.startTicks, aj.endTicks, aj.startTicks, aj.endTicks);
+                    aPlans.push({
+                        type: "single",
+                        startTicks: aj.startTicks,
+                        endTicks: aj.endTicks,
+                        videoJobs: [],
+                        audioJobs: [aj],
+                        destVideoTrackIndex: -1,
+                        destAudioTrackIndex: aj.trackIndex,
+                        videoTrackIndices: [],
+                        videoTrackSet: {},
+                        audioTrackIndices: sAIdx,
+                        audioTrackSet: sASet,
+                        selection: sASel,
+                        expected: sAExp
+                    });
+                }
+            }
+            return { plans: aPlans, byNodeId: byNodeId };
         }
 
         var jobs = [];
@@ -1785,12 +1964,13 @@
             failNest("NOT_VIDEO_CLIP", "Select a video clip, not an audio or other item.");
         }
 
-        // A camera clip and its linked audio share the source project item.
-        // Match on that plus a timeline overlap so a second use of the same
-        // source elsewhere is not pulled into this nest.
+        // Linked video + audio are both present in sequence.getSelection().
+        // Only pull in audio clips that are actually selected, so unlinked
+        // video-only or audio-only selections stay independent.
         var j;
         for (i = 0; i < audioEntries.length; i++) {
             var audioEntry = audioEntries[i];
+            if (!audioEntry.nodeId || !selectedIdMap[audioEntry.nodeId]) continue;
             if (!audioEntry.projectItemNodeId) continue;
             for (j = 0; j < jobs.length; j++) {
                 var job = jobs[j];
@@ -2066,7 +2246,8 @@
             try { name = String(sequence.name); } catch (eSeq) { name = ""; }
             name = name ? name + " Nest" : "Nested Clips";
         } else {
-            try { name = String(plan.videoJobs[0].entry.clip.name); } catch (eClip) { name = ""; }
+            var nameEntry = plan.videoJobs.length ? plan.videoJobs[0].entry : (plan.audioJobs.length ? plan.audioJobs[0] : null);
+            try { name = nameEntry ? String(nameEntry.clip.name) : ""; } catch (eClip) { name = ""; }
             if (name) {
                 name = name.replace(/\.[A-Za-z0-9]{1,5}$/, "");
                 name = name + " Nest";
@@ -2286,12 +2467,37 @@
         // the same Time object the adjustment-layer path already uses, while
         // Sequence.overwriteClip has been observed to ignore a seconds string
         // and overwrite from time zero.
-        try {
-            sequence.videoTracks[plan.destVideoTrackIndex].overwriteClip(plan.nestedItem, insertTime);
-        } catch (eTrackOverwrite) {}
-        var placed = nestedVideoAt(sequence, plan);
-        if (!placed) {
-            failNest("INSERT_FAILED", "A nested clip could not be placed on the timeline.");
+        var wantsVideo = plan.videoJobs && plan.videoJobs.length > 0;
+        var wantsAudio = false;
+        for (var e = 0; e < plan.expected.length; e++) {
+            if (plan.expected[e].type === "audio") { wantsAudio = true; break; }
+        }
+
+        if (wantsVideo) {
+            var doVideoOverwrite = function () {
+                try {
+                    sequence.videoTracks[plan.destVideoTrackIndex].overwriteClip(plan.nestedItem, insertTime);
+                } catch (eTrackOverwrite) {}
+            };
+            if (!wantsAudio) {
+                withLockedTracks(sequence.audioTracks, doVideoOverwrite);
+            } else {
+                doVideoOverwrite();
+            }
+            var placed = nestedVideoAt(sequence, plan);
+            if (!placed) {
+                failNest("INSERT_FAILED", "A nested clip could not be placed on the timeline.");
+            }
+        } else {
+            withLockedTracks(sequence.videoTracks, function () {
+                try {
+                    sequence.audioTracks[plan.destAudioTrackIndex].overwriteClip(plan.nestedItem, insertTime);
+                } catch (eAudioOverwrite) {}
+            });
+            var placedAudioCheck = pruneNestedClips(sequence, plan, true);
+            if (!placedAudioCheck.audio) {
+                failNest("INSERT_FAILED", "A nested audio clip could not be placed on the timeline.");
+            }
         }
 
         // From here on the sequence is referenced by a timeline clip, so it
@@ -2316,11 +2522,6 @@
             }
         }
 
-        var wantsAudio = false;
-        for (var e = 0; e < plan.expected.length; e++) {
-            if (plan.expected[e].type === "audio") { wantsAudio = true; break; }
-        }
-
         var pruned = pruneNestedClips(sequence, plan, wantsAudio);
 
         if (wantsAudio && !pruned.audio) {
@@ -2330,14 +2531,14 @@
             pruned = pruneNestedClips(sequence, plan, wantsAudio);
         }
 
-        if (!pruned.video) {
+        if (wantsVideo && !pruned.video) {
             failNest("NEST_CLIP_MISSING", "The nested clip was not placed at the selected range.");
         }
         if (wantsAudio && !pruned.audio) {
             failNest("NEST_AUDIO_MISSING", "The nested clip's audio could not be placed.");
         }
 
-        plan.insertedVideoNodeId = pruned.video.nodeId;
+        plan.insertedVideoNodeId = pruned.video ? pruned.video.nodeId : "";
         plan.insertedAudioNodeId = pruned.audio ? pruned.audio.nodeId : "";
 
         var after = nestSnapshotTracks(sequence, plan);
@@ -2420,16 +2621,19 @@
             }
         }
 
-        if (!addedVideo) {
-            return { ok: false, code: "NEST_CLIP_MISSING", message: "The nested clip was not found on the timeline." };
-        }
-        if (addedVideo.trackIndex !== plan.destVideoTrackIndex ||
-            !sameNestRange({ startTicks: parseFloat(addedVideo.startTicks), endTicks: parseFloat(addedVideo.endTicks) }, plan)) {
-            return {
-                ok: false,
-                code: "NEST_RANGE_MISMATCH",
-                message: "The nested clip did not land at the selected range. Check the timeline."
-            };
+        var wantsVideo = plan.videoJobs && plan.videoJobs.length > 0;
+        if (wantsVideo) {
+            if (!addedVideo) {
+                return { ok: false, code: "NEST_CLIP_MISSING", message: "The nested clip was not found on the timeline." };
+            }
+            if (addedVideo.trackIndex !== plan.destVideoTrackIndex ||
+                !sameNestRange({ startTicks: parseFloat(addedVideo.startTicks), endTicks: parseFloat(addedVideo.endTicks) }, plan)) {
+                return {
+                    ok: false,
+                    code: "NEST_RANGE_MISMATCH",
+                    message: "The nested clip did not land at the selected range. Check the timeline."
+                };
+            }
         }
 
         if (wantsAudio) {
@@ -2468,6 +2672,50 @@
                         applySelection(ctx.sequence, ctx.savedSelection);
                     }
                 } catch (eSelection) {}
+                try {
+                    var pos = ctx.sequence.getPlayerPosition();
+                    if (pos && pos.ticks) ctx.sequence.setPlayerPosition(String(pos.ticks));
+                } catch (eRefresh) {}
+                // Audio-only overwriteClip while video tracks are locked can leave
+                // Premiere's video render cache black for overlapping video clips;
+                // toggling disabled forces a clean re-composite without altering the clip.
+                if (ctx.success && ctx.created && ctx.created.length) {
+                    var hasAudioOnly = false;
+                    for (var pIdx = 0; pIdx < ctx.created.length; pIdx++) {
+                        if (!ctx.created[pIdx].videoJobs || ctx.created[pIdx].videoJobs.length === 0) {
+                            hasAudioOnly = true;
+                            break;
+                        }
+                    }
+                    if (hasAudioOnly) {
+                        try {
+                            var vCount = trackCountOf(ctx.sequence.videoTracks);
+                            for (var vt = 0; vt < vCount; vt++) {
+                                var vTrack = ctx.sequence.videoTracks[vt];
+                                var vcCount = 0;
+                                try { vcCount = vTrack.clips.numItems; } catch (eVc) { vcCount = 0; }
+                                for (var vc = 0; vc < vcCount; vc++) {
+                                    var vClip = vTrack.clips[vc];
+                                    var vStart = ticksOf(vClip.start);
+                                    var vEnd = ticksOf(vClip.end);
+                                    for (var p2 = 0; p2 < ctx.created.length; p2++) {
+                                        var pl = ctx.created[p2];
+                                        if (pl.videoJobs && pl.videoJobs.length > 0) continue;
+                                        if (rangesOverlap(vStart, vEnd, pl.startTicks, pl.endTicks)) {
+                                            try {
+                                                if (!vClip.disabled) {
+                                                    vClip.disabled = true;
+                                                    vClip.disabled = false;
+                                                }
+                                            } catch (eDis) {}
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (eFixV) {}
+                    }
+                }
             }
             for (var i = 0; i < ctx.created.length; i++) {
                 var plan = ctx.created[i];
@@ -2551,9 +2799,11 @@
             var clipCount = 0;
             ctx.resultSelection = {};
             for (i = 0; i < plans.length; i++) {
-                clipCount += plans[i].videoJobs.length;
+                clipCount += plans[i].videoJobs.length > 0 ? plans[i].videoJobs.length : plans[i].audioJobs.length;
                 if (plans[i].insertedVideoNodeId) {
                     ctx.resultSelection[plans[i].insertedVideoNodeId] = true;
+                } else if (plans[i].insertedAudioNodeId) {
+                    ctx.resultSelection[plans[i].insertedAudioNodeId] = true;
                 }
             }
 
@@ -2926,8 +3176,12 @@
             if (targetStart < nestStart - tolerance || targetStart + duration > nestEnd + tolerance) {
                 failUnnest("UNNEST_RANGE_OVERFLOW", "A nest was trimmed shorter than its content and cannot be expanded safely.");
             }
+            var targetTrackIndex = entry.trackIndex;
+            if (nestedEntries.length === 1 && entry.type === group.anchor.type) {
+                targetTrackIndex = group.anchor.trackIndex;
+            }
             var tracks = entry.type === "video" ? ctx.sequence.videoTracks : ctx.sequence.audioTracks;
-            if (entry.trackIndex >= trackCountOf(tracks)) {
+            if (targetTrackIndex >= trackCountOf(tracks)) {
                 failUnnest("UNNEST_TRACK_MISSING", "A track used inside a nest is missing from this sequence.");
             }
             var item = null;
@@ -2937,7 +3191,7 @@
             }
             plan.items.push({
                 type: entry.type,
-                trackIndex: entry.trackIndex,
+                trackIndex: targetTrackIndex,
                 item: item,
                 itemNodeId: entry.projectItemNodeId,
                 startTicks: targetStart,
@@ -3007,6 +3261,12 @@
         var inserted = [];
         var i;
         try {
+            removeNestGroupClips(sequence, group);
+
+            if (findNestClipOnTrack(sequence, group.anchor.nodeId, group.anchor.type, group.anchor.trackIndex)) {
+                failUnnest("UNNEST_NEST_REMAINS", "A nested clip could not be removed from the timeline.");
+            }
+
             for (i = 0; i < plan.items.length; i++) {
                 var item = plan.items[i];
                 var tracks = item.type === "video" ? sequence.videoTracks : sequence.audioTracks;
@@ -3032,8 +3292,17 @@
                 }
 
                 if (!record) {
-                    record = insertTrimmed(ctx, tolerance, item.trackIndex, tracks[item.trackIndex],
-                        item.item, item.type, item.startTicks, item.inTicks, item.outTicks);
+                    var doInsert = function () {
+                        return insertTrimmed(ctx, tolerance, item.trackIndex, tracks[item.trackIndex],
+                            item.item, item.type, item.startTicks, item.inTicks, item.outTicks);
+                    };
+                    if (item.type === "video" && plan.audio === 0) {
+                        record = withLockedTracks(sequence.audioTracks, doInsert);
+                    } else if (item.type === "audio" && plan.video === 0) {
+                        record = withLockedTracks(sequence.videoTracks, doInsert);
+                    } else {
+                        record = doInsert();
+                    }
                 }
 
                 if (!record) {
@@ -3047,12 +3316,6 @@
                         (ctx.trimDetail || "no-detail") + ")");
                 }
                 inserted.push(record);
-            }
-
-            removeNestGroupClips(sequence, group);
-
-            if (findNestClipOnTrack(sequence, group.anchor.nodeId, group.anchor.type, group.anchor.trackIndex)) {
-                failUnnest("UNNEST_NEST_REMAINS", "A nested clip could not be removed from the timeline.");
             }
             return inserted;
         } catch (e) {
@@ -3132,14 +3395,34 @@
 
             var seqByItem = sequenceByProjectItem(project);
             ctx.seqByItem = seqByItem;
-            var groups = collectNestGroups(sequence, seqByItem);
-            if (!groups.length) {
+            var allGroups = collectNestGroups(sequence, seqByItem);
+            if (!allGroups.length) {
                 failUnnest("NO_NESTS", "No nested clips were found on the active sequence.");
             }
 
+            var selectedIds = selectedNodeIdMap(sequence);
+            var selectedGroups = [];
+            var i;
+            for (i = 0; i < allGroups.length; i++) {
+                var grp = allGroups[i];
+                var grpSelected = !!(grp.anchor.nodeId && selectedIds[grp.anchor.nodeId]);
+                if (!grpSelected && grp.audioParts) {
+                    var ap;
+                    for (ap = 0; ap < grp.audioParts.length; ap++) {
+                        if (grp.audioParts[ap].nodeId && selectedIds[grp.audioParts[ap].nodeId]) {
+                            grpSelected = true;
+                            break;
+                        }
+                    }
+                }
+                if (grpSelected) selectedGroups.push(grp);
+            }
+
+            var onlySelected = selectedGroups.length > 0;
+            var groups = onlySelected ? selectedGroups : allGroups;
+
             var tolerance = frameTicksOf(sequence) + NEST_TOLERANCE_TICKS;
             var plans = [];
-            var i;
             var before = snapshotNestTimeline(sequence);
             for (i = 0; i < before.length; i++) {
                 ctx.beforeIds[before[i].nodeId] = true;
@@ -3168,7 +3451,10 @@
             }
 
             applySelection(sequence, selection);
-            return response(true, "OK", clipCount === 1 ? "Clip unnested." : "Unnested " + clipCount + " clips.");
+            var scope = onlySelected ? " selected" : "";
+            return response(true, "OK", clipCount === 1
+                ? "Unnested 1" + scope + " clip."
+                : "Unnested " + clipCount + scope + " clips.");
         } catch (e) {
             var code = e && e.openClickCode ? e.openClickCode : "UNEXPECTED_ERROR";
             var message = e && e.message ? e.message : "The clips could not be unnested.";
@@ -3180,10 +3466,524 @@
         }
     }
 
+    function removeAdjustmentLayers() {
+        try {
+            var project = null;
+            try { project = app.project; } catch (eProject) { project = null; }
+            if (!project) {
+                return response(false, "NO_PROJECT", "Open a project first.");
+            }
+
+            var version = 0;
+            try { version = parseFloat(app.version); } catch (eVersion) { version = 0; }
+            if (version && version < 22) {
+                return response(false, "UNSUPPORTED_VERSION", "This version of Premiere Pro is not supported.");
+            }
+
+            var sequence = null;
+            try { sequence = project.activeSequence; } catch (eSequence) { sequence = null; }
+            if (!activeSequenceReadable(sequence)) {
+                return response(false, "NO_ACTIVE_SEQUENCE", "Open a sequence first.");
+            }
+
+            var selected = selectionItems(sequence);
+            if (!selected.length) {
+                return response(false, "NO_SELECTION", "Select adjustment layer(s) to remove.");
+            }
+
+            var layers = [];
+            var seen = {};
+            var i;
+            for (i = 0; i < selected.length; i++) {
+                var item = selected[i];
+                var isLayer = false;
+                try { isLayer = item.isAdjustmentLayer() === true; } catch (eLayer) { isLayer = false; }
+                if (!isLayer) continue;
+
+                var nodeId = clipNodeId(item);
+                if (nodeId && seen[nodeId]) continue;
+                if (nodeId) seen[nodeId] = true;
+                layers.push(item);
+            }
+
+            if (!layers.length) {
+                return response(false, "NO_ADJUSTMENT_LAYERS", "No adjustment layers in the current selection.");
+            }
+
+            var removed = 0;
+            for (i = layers.length - 1; i >= 0; i--) {
+                try {
+                    layers[i].remove(0, 0);
+                    removed++;
+                } catch (eRemove) {}
+            }
+
+            if (removed === 0) {
+                return response(false, "REMOVE_FAILED", "Could not remove the selected adjustment layers. Check if tracks are locked.");
+            }
+            if (removed < layers.length) {
+                return response(true, "OK", "Removed " + removed + " of " + layers.length + " adjustment layers (some tracks may be locked).");
+            }
+            return response(true, "OK", removed === 1 ? "Removed 1 adjustment layer." : "Removed " + removed + " adjustment layers.");
+        } catch (e) {
+            return response(false, "UNEXPECTED_ERROR", "Could not remove adjustment layers.");
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Copy / Paste / Remove Clip Attributes
+    // ---------------------------------------------------------------------
+
+    var INTRINSIC_COMPONENTS = {
+        "AE.ADBE Motion": true,
+        "AE.ADBE Opacity": true,
+        "AE.ADBE Time Remapping": true,
+        "AE.ADBE Volume": true,
+        "AE.ADBE Audio Pan": true,
+        "PR.ADBE Audio Pan": true,
+        "AE.ADBE Pan": true,
+        "AE.ADBE Channel Volume": true
+    };
+
+    function selectedTimelineClips(sequence) {
+        var selected = selectionItems(sequence);
+        if (!selected.length) return [];
+        var wanted = {};
+        var wantedCount = 0;
+        var i;
+        for (i = 0; i < selected.length; i++) {
+            var id = clipNodeId(selected[i]);
+            if (id && !wanted[id]) {
+                wanted[id] = true;
+                wantedCount++;
+            }
+        }
+        var results = [];
+        var seen = {};
+        function scanTracks(tracks, mediaType) {
+            if (results.length >= wantedCount) return;
+            var tc = 0;
+            try { tc = tracks.numTracks; } catch (eTc) { tc = 0; }
+            for (var t = 0; t < tc; t++) {
+                if (results.length >= wantedCount) return;
+                var track = tracks[t];
+                var cc = 0;
+                try { cc = track.clips.numItems; } catch (eCc) { cc = 0; }
+                for (var c = 0; c < cc; c++) {
+                    var clip = track.clips[c];
+                    var cid = clipNodeId(clip);
+                    if (!cid || !wanted[cid] || seen[cid]) continue;
+                    seen[cid] = true;
+                    results.push({
+                        clip: clip,
+                        mediaType: mediaType,
+                        trackIndex: t,
+                        startTicks: ticksOf(clip.start),
+                        endTicks: ticksOf(clip.end)
+                    });
+                    if (results.length >= wantedCount) return;
+                }
+            }
+        }
+        try { if (sequence.videoTracks) scanTracks(sequence.videoTracks, "video"); } catch (eV) {}
+        try { if (sequence.audioTracks) scanTracks(sequence.audioTracks, "audio"); } catch (eA) {}
+        return results;
+    }
+
+    function snapshotPropertyValue(prop, clipInTicks) {
+        var name = "";
+        try { name = String(prop.displayName || ""); } catch (eN) { name = ""; }
+        var isTimeVarying = false;
+        try { isTimeVarying = prop.isTimeVarying() === true; } catch (eTv) { isTimeVarying = false; }
+
+        var keyframes = [];
+        if (isTimeVarying) {
+            var keys = null;
+            try { keys = prop.getKeys(); } catch (eK) { keys = null; }
+            if (keys && keys.length) {
+                for (var k = 0; k < keys.length; k++) {
+                    try {
+                        var kt = ticksOf(keys[k]);
+                        var kv = prop.getValueAtKey(keys[k]);
+                        if (isFinite(kt) && kv !== undefined) {
+                            keyframes.push({
+                                offsetTicks: isFinite(clipInTicks) ? (kt - clipInTicks) : kt,
+                                value: kv
+                            });
+                        }
+                    } catch (eKv) {}
+                }
+            }
+        }
+
+        var val = null;
+        var hasVal = false;
+        if (!keyframes.length) {
+            try {
+                val = prop.getValue();
+                if (val !== undefined) hasVal = true;
+            } catch (eVal) { hasVal = false; }
+        }
+
+        return {
+            name: name,
+            isTimeVarying: isTimeVarying && keyframes.length > 0,
+            keyframes: keyframes,
+            hasValue: hasVal,
+            value: val
+        };
+    }
+
+    function applyPropertySnapshot(prop, snap, targetInTicks) {
+        if (!prop || !snap) return;
+        if (snap.isTimeVarying && snap.keyframes && snap.keyframes.length) {
+            try { prop.setTimeVarying(true); } catch (eTv) {}
+            for (var k = 0; k < snap.keyframes.length; k++) {
+                var kf = snap.keyframes[k];
+                var t = new Time();
+                var targetTicks = isFinite(targetInTicks) ? (targetInTicks + kf.offsetTicks) : kf.offsetTicks;
+                t.ticks = String(Math.round(targetTicks));
+                try { prop.addKey(t); } catch (eAddK) {}
+                try { prop.setValueAtKey(t, kf.value, true); } catch (eSetK) {}
+            }
+            return;
+        }
+        if (snap.hasValue) {
+            var cur = null;
+            try { cur = prop.getValue(); } catch (eCur) { cur = null; }
+            if (valuesEqual(cur, snap.value)) return;
+            try {
+                if (prop.isTimeVarying()) prop.setTimeVarying(false);
+            } catch (eTvOff) {}
+            try { prop.setValue(snap.value, true); } catch (eSet) {}
+        }
+    }
+
+    function snapshotClipEffects(clip) {
+        var list = [];
+        var components = null;
+        try { components = clip.components; } catch (eC) { return list; }
+        if (!components) return list;
+        var clipInTicks = NaN;
+        try { clipInTicks = ticksOf(clip.inPoint); } catch (eIn) { clipInTicks = NaN; }
+        var count = 0;
+        try { count = components.numItems; } catch (eCount) { count = 0; }
+        for (var i = 0; i < count; i++) {
+            var comp = components[i];
+            var matchName = "";
+            var displayName = "";
+            try { matchName = String(comp.matchName || ""); } catch (eM) { matchName = ""; }
+            if (INTRINSIC_COMPONENTS[matchName]) continue;
+            try { displayName = String(comp.displayName || ""); } catch (eD) { displayName = ""; }
+            var props = [];
+            var compProps = null;
+            try { compProps = comp.properties; } catch (eP) { compProps = null; }
+            if (compProps) {
+                var pCount = 0;
+                try { pCount = compProps.numItems; } catch (ePc) { pCount = 0; }
+                for (var p = 0; p < pCount; p++) {
+                    props.push(snapshotPropertyValue(compProps[p], clipInTicks));
+                }
+            }
+            list.push({
+                matchName: matchName,
+                displayName: displayName,
+                params: props
+            });
+        }
+        return list;
+    }
+
+    function writeComponentSnapshot(component, snap, targetInTicks) {
+        if (!component || !snap) return;
+        var props = null;
+        try { props = component.properties; } catch (eP) { return; }
+        if (!props) return;
+        var count = 0;
+        try { count = props.numItems; } catch (eC) { return; }
+        var byIndex = count === snap.params.length;
+        var byName = {};
+        if (!byIndex) {
+            for (var q = 0; q < count; q++) {
+                var lbl = "";
+                try { lbl = normalizeLabel(props[q].displayName); } catch (eL) { lbl = ""; }
+                if (lbl && !byName[lbl]) byName[lbl] = props[q];
+            }
+        }
+        for (var i = 0; i < snap.params.length; i++) {
+            var pSnap = snap.params[i];
+            var targetProp = byIndex ? props[i] : byName[normalizeLabel(pSnap.name)];
+            if (targetProp) applyPropertySnapshot(targetProp, pSnap, targetInTicks);
+        }
+    }
+
+    function effectCandidatesFor(compSnap, isAudio) {
+        var names = [];
+        var seen = {};
+        function pushName(n) {
+            if (!n || seen[n]) return;
+            seen[n] = true;
+            names.push(n);
+        }
+        // QE getVideoEffectByName/getAudioEffectByName expects the effect's
+        // display name first; matchName variants act as fallbacks.
+        pushName(compSnap.displayName);
+        pushName(compSnap.matchName);
+        pushName(String(compSnap.matchName || "").replace(/^AE\./, ""));
+
+        var out = [];
+        for (var i = 0; i < names.length; i++) {
+            var eff = null;
+            try {
+                eff = isAudio ? qe.project.getAudioEffectByName(names[i]) : qe.project.getVideoEffectByName(names[i]);
+            } catch (eEff) { eff = null; }
+            if (eff) out.push(eff);
+        }
+        return out;
+    }
+
+    function copyAttributes() {
+        try {
+            var project = null;
+            try { project = app.project; } catch (eP) { project = null; }
+            if (!project) return response(false, "NO_PROJECT", "Open a project first.");
+
+            var sequence = null;
+            try { sequence = project.activeSequence; } catch (eS) { sequence = null; }
+            if (!activeSequenceReadable(sequence)) return response(false, "NO_ACTIVE_SEQUENCE", "Open a sequence first.");
+
+            var selected = selectionItems(sequence);
+            if (!selected.length) return response(false, "NO_SELECTION", "Select a clip to copy effects from.");
+
+            var sourceClip = null;
+            var effects = [];
+            for (var s = 0; s < selected.length; s++) {
+                var candidateEffects = snapshotClipEffects(selected[s]);
+                if (candidateEffects.length) {
+                    sourceClip = selected[s];
+                    effects = candidateEffects;
+                    break;
+                }
+            }
+            if (!sourceClip || !effects.length) {
+                return response(false, "NO_EFFECTS", "No effects found on the selected clip.");
+            }
+
+            var mediaType = isAudioItem(sourceClip) ? "audio" : "video";
+
+            state().copiedAttributes = {
+                mediaType: mediaType,
+                components: effects
+            };
+            var clipName = "";
+            try { clipName = String(sourceClip.name || "clip"); } catch (eN) { clipName = "clip"; }
+            return response(true, "OK", "Copied " + effects.length + (effects.length === 1 ? " effect" : " effects") + " from " + clipName + ".");
+        } catch (e) {
+            return response(false, "UNEXPECTED_ERROR", "Could not copy effects.");
+        }
+    }
+
+    function pasteAttributes() {
+        try {
+            var copied = state().copiedAttributes;
+            if (!copied || !copied.components || !copied.components.length) {
+                return response(false, "NO_COPIED_ATTRIBUTES", "Copy effects from a clip first.");
+            }
+
+            var project = null;
+            try { project = app.project; } catch (eP) { project = null; }
+            if (!project) return response(false, "NO_PROJECT", "Open a project first.");
+
+            var sequence = null;
+            try { sequence = project.activeSequence; } catch (eS) { sequence = null; }
+            if (!activeSequenceReadable(sequence)) return response(false, "NO_ACTIVE_SEQUENCE", "Open a sequence first.");
+
+            var clips = selectedTimelineClips(sequence);
+            if (!clips.length) return response(false, "NO_SELECTION", "Select target clip(s) to paste effects.");
+
+            var targets = [];
+            var i;
+            for (i = 0; i < clips.length; i++) {
+                if (clips[i].mediaType === copied.mediaType) targets.push(clips[i]);
+            }
+            if (!targets.length) {
+                return response(false, "TYPE_MISMATCH", "Select " + copied.mediaType + " clip(s) to paste these effects.");
+            }
+
+            try { app.enableQE(); } catch (eQe) {}
+            var qeSequence = null;
+            try { qeSequence = qe.project.getActiveSequence(); } catch (eQs) { qeSequence = null; }
+            if (!qeSequence) return response(false, "QE_UNAVAILABLE", "Could not access Premiere effect engine.");
+
+            var isAudio = copied.mediaType === "audio";
+            var appliedClips = 0;
+            var missedQeItems = 0;
+            var missedEffects = 0;
+            var candidateCache = {};
+
+            for (i = 0; i < targets.length; i++) {
+                var target = targets[i];
+                var clip = target.clip;
+                var targetInTicks = NaN;
+                try { targetInTicks = ticksOf(clip.inPoint); } catch (eIn) { targetInTicks = NaN; }
+                var qeItem = findQeClipItem(target.trackIndex, target.startTicks, target.endTicks, qeSequence, isAudio);
+                if (!qeItem) {
+                    missedQeItems++;
+                    continue;
+                }
+
+                var pastedAny = false;
+                for (var c = 0; c < copied.components.length; c++) {
+                    var compSnap = copied.components[c];
+                    var cacheKey = (isAudio ? "a:" : "v:") + (compSnap.matchName || compSnap.displayName);
+                    var candidates = candidateCache[cacheKey];
+                    if (!candidates) {
+                        candidates = effectCandidatesFor(compSnap, isAudio);
+                        candidateCache[cacheKey] = candidates;
+                    }
+                    if (!candidates.length) {
+                        missedEffects++;
+                        continue;
+                    }
+                    var addedComp = null;
+                    for (var k = 0; k < candidates.length; k++) {
+                        var beforeCount = 0;
+                        try { beforeCount = clip.components.numItems; } catch (eBc) { beforeCount = 0; }
+                        try {
+                            if (isAudio) qeItem.addAudioEffect(candidates[k]);
+                            else qeItem.addVideoEffect(candidates[k]);
+                        } catch (eAddEff) { continue; }
+                        var afterCount = 0;
+                        try { afterCount = clip.components.numItems; } catch (eAc) { afterCount = 0; }
+                        if (afterCount > beforeCount) {
+                            addedComp = clip.components[afterCount - 1];
+                            break;
+                        }
+                    }
+                    if (addedComp) {
+                        writeComponentSnapshot(addedComp, compSnap, targetInTicks);
+                        pastedAny = true;
+                    } else {
+                        missedEffects++;
+                    }
+                }
+                if (pastedAny) appliedClips++;
+            }
+
+            if (!appliedClips) {
+                if (missedQeItems === targets.length) {
+                    return response(false, "QE_ITEM_NOT_FOUND", "Could not locate target clip(s) in Premiere's effect engine.");
+                }
+                if (missedEffects > 0) {
+                    return response(false, "EFFECT_ADD_FAILED", "Could not add the copied effect(s) to the target clip(s).");
+                }
+                return response(false, "PASTE_FAILED", "Could not paste effects to the selected clip(s).");
+            }
+            return response(true, "OK", appliedClips === 1 ? "Pasted effects to 1 clip." : "Pasted effects to " + appliedClips + " clips.");
+        } catch (e) {
+            return response(false, "UNEXPECTED_ERROR", "Could not paste effects.");
+        }
+    }
+
+    function removeAttributes() {
+        try {
+            var project = null;
+            try { project = app.project; } catch (eP) { project = null; }
+            if (!project) return response(false, "NO_PROJECT", "Open a project first.");
+
+            var sequence = null;
+            try { sequence = project.activeSequence; } catch (eS) { sequence = null; }
+            if (!activeSequenceReadable(sequence)) return response(false, "NO_ACTIVE_SEQUENCE", "Open a sequence first.");
+
+            var clips = selectedTimelineClips(sequence);
+            if (!clips.length) return response(false, "NO_SELECTION", "Select clip(s) to remove effects from.");
+
+            try { app.enableQE(); } catch (eQe) {}
+            var qeSequence = null;
+            try { qeSequence = qe.project.getActiveSequence(); } catch (eQs) { qeSequence = null; }
+
+            var clearedClips = 0;
+            for (var i = 0; i < clips.length; i++) {
+                var target = clips[i];
+                var clip = target.clip;
+                var isAudio = target.mediaType === "audio";
+                var qeItem = findQeClipItem(target.trackIndex, target.startTicks, target.endTicks, qeSequence, isAudio);
+                var components = null;
+                try { components = clip.components; } catch (eC) { components = null; }
+                if (!components) continue;
+
+                var removableList = [];
+                var count = 0;
+                try { count = components.numItems; } catch (eCnt) { count = 0; }
+                for (var c = count - 1; c >= 0; c--) {
+                    var comp = components[c];
+                    var matchName = "";
+                    try { matchName = String(comp.matchName || ""); } catch (eM) { matchName = ""; }
+                    if (INTRINSIC_COMPONENTS[matchName]) continue;
+                    var dispName = "";
+                    try { dispName = String(comp.displayName || ""); } catch (eD) { dispName = ""; }
+                    if (dispName) removableList.push(dispName);
+                }
+
+                if (!removableList.length) continue;
+
+                function matchesRemovable(qName) {
+                    if (!qName) return false;
+                    for (var r = 0; r < removableList.length; r++) {
+                        var dn = removableList[r];
+                        if (qName === dn || qName.indexOf(dn) === 0 || dn.indexOf(qName) === 0) return true;
+                    }
+                    return false;
+                }
+
+                var touched = false;
+                if (qeItem) {
+                    var qeCount = 0;
+                    try { qeCount = qeItem.numComponents; } catch (eQc) { qeCount = 0; }
+                    for (var q = qeCount - 1; q >= 0; q--) {
+                        var qeComp = null;
+                        try { qeComp = qeItem.getComponentAt(q); } catch (eQget) { qeComp = null; }
+                        if (!qeComp) continue;
+                        var qName = "";
+                        try { qName = String(qeComp.name || ""); } catch (eQn) { qName = ""; }
+                        if (!matchesRemovable(qName)) continue;
+                        try {
+                            if (typeof qeComp.remove === "function") {
+                                qeComp.remove();
+                                touched = true;
+                                continue;
+                            }
+                        } catch (eQrem) {}
+                        try {
+                            if (isAudio && typeof qeItem.removeAudioEffect === "function") {
+                                qeItem.removeAudioEffect(qeComp);
+                                touched = true;
+                            } else if (!isAudio && typeof qeItem.removeVideoEffect === "function") {
+                                qeItem.removeVideoEffect(qeComp);
+                                touched = true;
+                            }
+                        } catch (eQeRem) {}
+                    }
+                }
+                if (touched) clearedClips++;
+            }
+
+            if (!clearedClips) return response(false, "NO_EFFECTS_REMOVED", "No removable effects found on selected clips.");
+            return response(true, "OK", clearedClips === 1 ? "Removed effects from 1 clip." : "Removed effects from " + clearedClips + " clips.");
+        } catch (e) {
+            return response(false, "UNEXPECTED_ERROR", "Could not remove effects.");
+        }
+    }
+
     var OpenClick = {
+        version: "1.0.11",
         createAdjustmentLayer: createAdjustmentLayer,
+        removeAdjustmentLayers: removeAdjustmentLayers,
         nestClips: nestClips,
-        unnestClips: unnestClips
+        unnestClips: unnestClips,
+        copyAttributes: copyAttributes,
+        pasteAttributes: pasteAttributes,
+        removeAttributes: removeAttributes
     };
     $.global.OpenClick = OpenClick;
 })();

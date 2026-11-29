@@ -1,18 +1,20 @@
 :root {
-  --oc-panel-bg: #232323;
+  --oc-panel-bg: #1d1d1d;
   --oc-text: #d6d6d6;
+  --oc-icon: #b9b9b9;
+  --oc-icon-hover: #ffffff;
 
-  --oc-tool-max: 44px;
-  --oc-tool-radius: 3px;
+  --oc-tool-size: 30px;
+  --oc-tool-radius: 5px;
   --oc-tool-gap: 4px;
   --oc-toolbar-padding: 6px;
 
-  --oc-tool-bg: #005cc8;
-  --oc-tool-color: #ffffff;
-  --oc-tool-hover-bg: #1473e6;
-  --oc-tool-press-bg: #00479e;
-  --oc-slot-bg: #2b2b2b;
-  --oc-slot-border: #3a3a3a;
+  --oc-tool-hover-bg: #323232;
+  --oc-tool-active-bg: #0a7cff;
+  --oc-tool-active-hover-bg: #1f8bff;
+  --oc-tool-press-bg: #005cc8;
+  --oc-slot-bg: #262626;
+  --oc-slot-border: #333333;
   --oc-focus-ring: #8b7ef8;
 
   --oc-font: "Segoe UI", Arial, sans-serif;
@@ -21,6 +23,7 @@
 html,
 body {
   height: 100%;
+  width: 100%;
 }
 
 body {
@@ -37,50 +40,72 @@ body {
 }
 
 #toolbar {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-height: 0;
+  width: 100%;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   justify-content: flex-start;
   gap: var(--oc-tool-gap);
-  padding: var(--oc-toolbar-padding) 3px;
+  padding: var(--oc-toolbar-padding) 4px;
   overflow-x: hidden;
   overflow-y: auto;
 }
 
+@media (min-width: 150px) {
+  #toolbar {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, var(--oc-tool-size));
+    grid-auto-rows: max-content;
+    align-content: start;
+    justify-content: start;
+    column-gap: 8px;
+    row-gap: var(--oc-tool-gap);
+    padding: var(--oc-toolbar-padding) 8px;
+  }
+}
+
 .tool {
-  flex: 0 0 auto;
+  position: relative;
   display: grid;
   place-items: center;
   width: 100%;
-  max-width: var(--oc-tool-max);
+  max-width: var(--oc-tool-size);
   aspect-ratio: 1 / 1;
   margin: 0;
   padding: 0;
   border: 0;
   border-radius: var(--oc-tool-radius);
-  background: var(--oc-tool-bg);
-  color: var(--oc-tool-color);
+  background: transparent;
+  color: var(--oc-icon);
   cursor: pointer;
   outline: none;
   -webkit-appearance: none;
   appearance: none;
-  transition: background-color 140ms ease, transform 140ms ease,
-    box-shadow 140ms ease;
+  transition: background-color 120ms ease, color 120ms ease, transform 100ms ease;
 }
 
 .tool:hover {
   background: var(--oc-tool-hover-bg);
-  transform: translateY(-1px);
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35);
+  color: var(--oc-icon-hover);
 }
 
 .tool:active {
   background: var(--oc-tool-press-bg);
-  transform: translateY(0) scale(0.96);
-  box-shadow: none;
+  color: #ffffff;
+  transform: scale(0.94);
+}
+
+.tool.tool-active {
+  background: var(--oc-tool-active-bg);
+  color: #ffffff;
+}
+
+.tool.tool-active:hover {
+  background: var(--oc-tool-active-hover-bg);
+  color: #ffffff;
 }
 
 .tool:focus-visible {
@@ -89,90 +114,69 @@ body {
 }
 
 .tool.busy {
-  opacity: 0.65;
+  opacity: 0.45;
   cursor: progress;
+}
+
+.tool.busy-active {
+  opacity: 1;
+  background: var(--oc-tool-active-bg);
+  color: #ffffff;
+  box-shadow: 0 0 0 1px var(--oc-focus-ring);
+  animation: oc-pulse 1s ease-in-out infinite;
+}
+
+@keyframes oc-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.65; }
 }
 
 .tool.busy:hover,
 .tool.busy:active {
   transform: none;
-  box-shadow: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .tool,
   .tool-icon,
-  .tool:hover,
   .tool:active {
     transition: none;
     transform: none;
+    animation: none;
   }
 }
 
 .tool-icon {
-  width: 60%;
-  height: 60%;
-  max-width: 26px;
-  max-height: 26px;
+  width: 64%;
+  height: 64%;
+  max-width: 18px;
+  max-height: 18px;
   display: block;
   pointer-events: none;
-  transition: transform 140ms ease;
 }
 
-.tool:hover .tool-icon {
-  transform: scale(1.08);
+/* Tiny bottom-right triangle matching Premiere's multi-mode tools */
+.tool-corner {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 0 0 4px 4px;
+  border-color: transparent transparent currentColor transparent;
+  opacity: 0.55;
+  pointer-events: none;
 }
 
-.tool:active .tool-icon {
-  transform: scale(0.94);
+.tool.tool-active .tool-corner {
+  opacity: 0.85;
 }
 
-.tool-slot {
-  flex: 0 0 auto;
-  box-sizing: border-box;
-  width: 100%;
-  max-width: var(--oc-tool-max);
-  aspect-ratio: 1 / 1;
-  border: 1px solid var(--oc-slot-border);
-  border-radius: var(--oc-tool-radius);
-  background: var(--oc-slot-bg);
+.tool.tool-ok {
+  box-shadow: 0 0 0 1.5px #3fb950;
 }
 
-/* Developer readout: last success/error message, including error codes. */
-#status {
-  flex: 0 0 auto;
-  box-sizing: border-box;
-  max-height: 5.5em;
-  margin: 0;
-  padding: 3px 6px;
-  border-top: 1px solid var(--oc-slot-border);
-  color: #a9a9a9;
-  font-size: 10px;
-  line-height: 1.35;
-  overflow-y: auto;
-  overflow-wrap: anywhere;
-  user-select: text;
-  -webkit-user-select: text;
+.tool.tool-error {
+  box-shadow: 0 0 0 1.5px #f85149;
 }
-
-#status[hidden] {
-  display: none;
-}
-
-#status.ok {
-  color: #86c8a4;
-}
-
-#status.error {
-  color: #ff8f85;
-}
-
-#status::-webkit-scrollbar {
-  width: 6px;
-}
-
-#status::-webkit-scrollbar-thumb {
-  background: #4a4a4a;
-  border-radius: 3px;
-}
-

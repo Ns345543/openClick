@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ns345543/openClick/releases/latest"><img src="https://img.shields.io/badge/version-1.0.4-2f81f7?style=flat-square" alt="Version 1.0.4"></a>
+  <a href="https://github.com/Ns345543/openClick/releases/latest"><img src="https://img.shields.io/badge/version-1.0.5-2f81f7?style=flat-square" alt="Version 1.0.5"></a>
   <img src="https://img.shields.io/badge/Premiere%20Pro-2022%2B-9999ff?style=flat-square" alt="Premiere Pro 2022 or newer">
   <img src="https://img.shields.io/badge/CEP-9%2B-232323?style=flat-square" alt="CEP 9 or newer">
   <img src="https://img.shields.io/badge/tested-2026%2026.5.2.5-2ea44f?style=flat-square" alt="Tested on Premiere Pro 2026 26.5.2.5">
@@ -277,6 +277,14 @@ ZXPSignCmd -verify dist/openClick.zxp -certInfo
 The manual ZIP is built from `build/zip/`, which contains `INSTALL.txt` and the
 `com.openclick2` folder, using any ZIP tool that preserves relative paths. `build.cmd`
 runs the packaging script on Windows.
+
+## Release notes: 1.0.5
+
+- **Premiere-native Tools UI**: Compact `30×30px` tool tiles with a responsive layout (single vertical column when docked slim, multi-column grid when widened) and automatic Premiere Pro theme color sync.
+- **Clip Effects tool**: Click to copy effects from a selected clip (video or audio), `Shift+click` to paste effects with keyframes to selected clips, `Alt+click` to remove effects.
+- **Audio support**: Adjustment layers (`Click` / `Shift+click`) and nesting (`Click` / `Shift+click` / `Alt+click`) now work on audio-only clips without disturbing unlinked video or audio tracks.
+- **Adjustment layer removal**: `Alt+click` on Add Adjustment Layer removes selected adjustment layers.
+- **Unnest & safety fixes**: Unlinking video and audio no longer pulls unselected tracks into a nest, `Alt+click` unnest removes the nest before restoring clips, and failed layer insertions always clean up donor sequences.
 
 ## Release notes: 1.0.4
 
