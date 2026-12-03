@@ -1,11 +1,17 @@
 (function () {
   "use strict";
 
+  var toolbar = document.getElementById("toolbar");
   var layerButton = document.getElementById("add-layer");
   var nestButton = document.getElementById("nest-clips");
   var attrButton = document.getElementById("clip-attributes");
-  var buttons = [layerButton, nestButton, attrButton].filter(Boolean);
+  var fitButton = document.getElementById("fit-frame");
+  var deleteTracksButton = document.getElementById("delete-empty-tracks");
+  var staircaseButton = document.getElementById("staircase-clips");
+  var settingsButton = document.getElementById("open-settings");
+  var buttons = [layerButton, nestButton, attrButton, fitButton, deleteTracksButton, staircaseButton, settingsButton].filter(Boolean);
   var pending = false;
+  var currentSettings = window.OpenClickConfig ? window.OpenClickConfig.loadSettings() : { flash: true, shortcuts: {} };
 
   function clampChannel(value) {
     return Math.max(0, Math.min(255, Math.round(value)));
@@ -149,7 +155,7 @@
   }
 
   function flashButton(button, kind) {
-    if (!button) {
+    if (!button || !currentSettings.flash) {
       return;
     }
     var cls = kind === "ok" ? "tool-ok" : "tool-error";
@@ -160,10 +166,32 @@
     }, 550);
   }
 
+  var toastTimer = null;
+
+  function showErrorToast(message) {
+    if (!message || !document.body) return;
+    var el = document.getElementById("oc-toast");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "oc-toast";
+      el.className = "oc-toast";
+      document.body.appendChild(el);
+    }
+    el.textContent = message;
+    el.style.display = "block";
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      if (el) el.style.display = "none";
+    }, 5000);
+  }
+
   function finish(message, kind, activeButton) {
     setBusy(false, null);
     flashButton(activeButton, kind);
     log(message, kind);
+    if (kind === "error" && message) {
+      showErrorToast(message);
+    }
   }
 
   function replyText(raw) {
@@ -189,7 +217,7 @@
     setBusy(true, activeButton);
     setActiveTool(activeButton);
 
-    var wrappedScript = "(function(){if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.11'){$.evalFile(new File(" + scriptString(hostPath()) + "));}return " + script + ";})()";
+    var wrappedScript = "(function(){if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.33'){$.evalFile(new File(" + scriptString(hostPath()) + "));}return " + script + ";})()";
 
     var settled = false;
     var timeout = setTimeout(function () {
@@ -241,16 +269,9 @@
     if (pending) {
       return;
     }
-    var remove = !!(event && event.altKey);
-    if (remove) {
-      run("OpenClick.removeAdjustmentLayers()", 30000, {
-        ok: "Removed selected adjustment layers.",
-        error: "Could not remove adjustment layers."
-      }, layerButton);
-      return;
-    }
     var combined = !!(event && event.shiftKey);
-    var script = "OpenClick.createAdjustmentLayer(" + scriptString(donorPath()) + ", " + (combined ? "true" : "false") + ", " + scriptString(presetPath()) + ")";
+    var skipPreset = !!(event && event.altKey);
+    var script = "OpenClick.createAdjustmentLayer(" + scriptString(donorPath()) + ", " + (combined ? "true" : "false") + ", " + scriptString(presetPath()) + ", " + (skipPreset ? "true" : "false") + ")";
     run(script, 30000, {
       ok: combined ? "Adjustment layer added across selected clips." : "Adjustment layer added.",
       error: "The adjustment layer could not be added."
@@ -294,7 +315,163 @@
     }, attrButton);
   }
 
+  function fitFrame(event) {
+    if (pending) {
+      return;
+    }
+    var mode = "fit";
+    if (event && event.altKey) {
+      mode = "reset";
+    } else if (event && event.shiftKey) {
+      mode = "fill";
+    }
+    var okMsg = mode === "reset" ? "Reset clip scale." : (mode === "fill" ? "Filled frame." : "Fitted to frame.");
+    var errMsg = mode === "reset" ? "Could not reset clip scale." : (mode === "fill" ? "Could not fill frame." : "Could not fit to frame.");
+    run("OpenClick.fitFrame(" + scriptString(mode) + ")", 30000, {
+      ok: okMsg,
+      error: errMsg
+    }, fitButton);
+  }
+
+  function deleteEmptyTracks() {
+    if (pending) {
+      return;
+    }
+    run("OpenClick.deleteEmptyTracks()", 30000, {
+      ok: "Deleted empty tracks.",
+      error: "Could not delete empty tracks."
+    }, deleteTracksButton);
+  }
+
+  function staircaseClips(event) {
+    if (pending) {
+      return;
+    }
+    var down = !!(event && event.altKey);
+    var videoOnly = !!(event && event.shiftKey);
+    run("OpenClick.staircaseClips(" + (down ? "true" : "false") + ", " + (videoOnly ? "true" : "false") + ")", 60000, {
+      ok: down ? "Unstaircased clips." : "Staircased clips.",
+      error: down ? "Could not unstaircase clips." : "Could not staircase clips."
+    }, staircaseButton);
+  }
+
+  function hexToRgba(hex, alpha) {
+    var clean = String(hex || "").replace(/^#/, "");
+    if (clean.length === 3) {
+      clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+    }
+    var num = parseInt(clean, 16);
+    if (!isFinite(num)) return "rgba(10, 124, 255, " + alpha + ")";
+    var r = (num >> 16) & 255;
+    var g = (num >> 8) & 255;
+    var b = num & 255;
+    return "rgba(" + r + ", " + g + ", " + b + ", " + alpha + ")";
+  }
+
+  var lastRawSettings = null;
+
+  function applySettings(force) {
+    if (!window.OpenClickConfig || !toolbar) return;
+    var raw = "";
+    try { raw = window.localStorage ? (window.localStorage.getItem(window.OpenClickConfig.STORAGE_KEY) || "") : ""; } catch (e) { raw = ""; }
+    if (!force && raw === lastRawSettings) return;
+    lastRawSettings = raw;
+
+    currentSettings = window.OpenClickConfig.loadSettings();
+
+    toolbar.setAttribute("data-spacing", currentSettings.spacing);
+    toolbar.setAttribute("data-align", currentSettings.align);
+    toolbar.setAttribute("data-columns", currentSettings.columns);
+    toolbar.setAttribute("data-fill", currentSettings.fill ? "true" : "false");
+
+    var map = {
+      "add-layer": layerButton,
+      "nest-clips": nestButton,
+      "clip-attributes": attrButton,
+      "fit-frame": fitButton,
+      "delete-empty-tracks": deleteTracksButton,
+      "staircase-clips": staircaseButton
+    };
+
+    for (var i = 0; i < currentSettings.order.length; i++) {
+      var id = currentSettings.order[i];
+      var btn = map[id];
+      if (!btn) continue;
+      toolbar.appendChild(btn);
+      btn.classList.toggle("hidden-tool", !!currentSettings.hidden[id]);
+      btn.classList.remove("colored-tint", "colored-solid");
+      if (currentSettings.colorsEnabled) {
+        var hex = currentSettings.buttonColors[id] || "#0a7cff";
+        btn.style.setProperty("--oc-btn-color", hex);
+        btn.style.setProperty("--oc-btn-tint", hexToRgba(hex, 0.22));
+        btn.style.setProperty("--oc-btn-tint-hover", hexToRgba(hex, 0.35));
+        btn.classList.add(currentSettings.colorStyle === "solid" ? "colored-solid" : "colored-tint");
+      } else {
+        btn.style.removeProperty("--oc-btn-color");
+        btn.style.removeProperty("--oc-btn-tint");
+        btn.style.removeProperty("--oc-btn-tint-hover");
+      }
+    }
+    if (settingsButton) {
+      toolbar.appendChild(settingsButton);
+    }
+  }
+
+  function openSettingsWindow() {
+    var cep = window.__adobe_cep__;
+    if (cep && typeof cep.requestOpenExtension === "function") {
+      try {
+        cep.requestOpenExtension("com.openclick2.settings", "");
+        return;
+      } catch (eReq) {}
+    }
+    try {
+      window.open("settings.html", "openClickSettings", "width=440,height=680");
+    } catch (eWin) {}
+  }
+
+  function formatKeyCombo(e) {
+    var key = e.key;
+    if (!key || key === "Control" || key === "Shift" || key === "Alt" || key === "Meta") return "";
+    var parts = [];
+    if (e.ctrlKey || e.metaKey) parts.push("Ctrl");
+    if (e.altKey) parts.push("Alt");
+    if (e.shiftKey) parts.push("Shift");
+    parts.push(key.length === 1 ? key.toUpperCase() : key);
+    return parts.join("+");
+  }
+
+  function runShortcutMode(modeId) {
+    if (modeId === "add-layer") addLayer({ shiftKey: false, altKey: false });
+    else if (modeId === "add-layer:shift") addLayer({ shiftKey: true, altKey: false });
+    else if (modeId === "add-layer:alt") addLayer({ shiftKey: false, altKey: true });
+    else if (modeId === "nest-clips") nestClips({ shiftKey: false, altKey: false });
+    else if (modeId === "nest-clips:shift") nestClips({ shiftKey: true, altKey: false });
+    else if (modeId === "nest-clips:alt") nestClips({ shiftKey: false, altKey: true });
+    else if (modeId === "clip-attributes") clipAttributes({ shiftKey: false, altKey: false });
+    else if (modeId === "clip-attributes:shift") clipAttributes({ shiftKey: true, altKey: false });
+    else if (modeId === "clip-attributes:alt") clipAttributes({ shiftKey: false, altKey: true });
+    else if (modeId === "fit-frame") fitFrame({ shiftKey: false, altKey: false });
+    else if (modeId === "fit-frame:fill") fitFrame({ shiftKey: true, altKey: false });
+    else if (modeId === "fit-frame:reset") fitFrame({ shiftKey: false, altKey: true });
+    else if (modeId === "delete-empty-tracks") deleteEmptyTracks();
+    else if (modeId === "staircase-clips") staircaseClips({ shiftKey: false, altKey: false });
+    else if (modeId === "staircase-clips:video") staircaseClips({ shiftKey: true, altKey: false });
+    else if (modeId === "staircase-clips:down") staircaseClips({ shiftKey: false, altKey: true });
+    else if (modeId === "staircase-clips:down-video") staircaseClips({ shiftKey: true, altKey: true });
+  }
+
   document.addEventListener("keydown", function (e) {
+    var combo = formatKeyCombo(e);
+    if (combo && currentSettings && currentSettings.shortcuts) {
+      for (var modeId in currentSettings.shortcuts) {
+        if (currentSettings.shortcuts[modeId] === combo) {
+          e.preventDefault();
+          runShortcutMode(modeId);
+          return;
+        }
+      }
+    }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       var idx = buttons.indexOf(document.activeElement);
       if (idx !== -1 && buttons.length > 1) {
@@ -316,7 +493,29 @@
   if (attrButton) {
     attrButton.addEventListener("click", clipAttributes);
   }
+  if (fitButton) {
+    fitButton.addEventListener("click", fitFrame);
+  }
+  if (deleteTracksButton) {
+    deleteTracksButton.addEventListener("click", deleteEmptyTracks);
+  }
+  if (staircaseButton) {
+    staircaseButton.addEventListener("click", staircaseClips);
+  }
+  if (settingsButton) {
+    settingsButton.addEventListener("click", openSettingsWindow);
+  }
 
+  window.addEventListener("storage", function () { applySettings(true); });
+  window.addEventListener("focus", function () { applySettings(false); });
+  setInterval(function () { applySettings(false); }, 350);
+  try {
+    if (window.__adobe_cep__ && typeof window.__adobe_cep__.addEventListener === "function") {
+      window.__adobe_cep__.addEventListener("com.openclick2.settings.changed", function () { applySettings(true); });
+    }
+  } catch (eEvt) {}
+
+  applySettings(true);
   setActiveTool(layerButton);
   initThemeSync();
 })();

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.openclick2" ExtensionBundleVersion="1.0.5" ExtensionBundleName="openClick">
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.openclick2" ExtensionBundleVersion="1.0.6" ExtensionBundleName="openClick">
   <ExtensionList>
-    <Extension Id="com.openclick2.panel" Version="1.0.5"/>
+    <Extension Id="com.openclick2.panel" Version="1.0.6"/>
+    <Extension Id="com.openclick2.settings" Version="1.0.6"/>
   </ExtensionList>
   <ExecutionEnvironment>
     <HostList>
@@ -45,6 +46,36 @@
             <MaxSize>
               <Width>320</Width>
               <Height>1200</Height>
+            </MaxSize>
+          </Geometry>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+    <Extension Id="com.openclick2.settings">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./settings.html</MainPath>
+          <CEFCommandLine>
+            <Parameter>--mixed-context</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>true</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Modeless</Type>
+          <Geometry>
+            <Size>
+              <Width>440</Width>
+              <Height>680</Height>
+            </Size>
+            <MinSize>
+              <Width>380</Width>
+              <Height>400</Height>
+            </MinSize>
+            <MaxSize>
+              <Width>720</Width>
+              <Height>1100</Height>
             </MaxSize>
           </Geometry>
         </UI>

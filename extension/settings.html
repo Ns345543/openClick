@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>openClick Settings</title>
+  <link rel="stylesheet" href="css/settings.css">
+</head>
+<body>
+  <header class="brand-header">
+    <h1>
+      <span class="brand-title">openClick</span>
+      <span class="brand-version">v1.0.5</span>
+    </h1>
+  </header>
+
+  <nav class="top-tabs" role="tablist" aria-label="Settings">
+    <button type="button" class="top-tab" role="tab" id="tab-buttons" aria-selected="true" aria-controls="page-buttons">Buttons</button>
+    <button type="button" class="top-tab" role="tab" id="tab-keys" aria-selected="false" aria-controls="page-keys">Shortcuts</button>
+    <button type="button" class="top-tab" role="tab" id="tab-more" aria-selected="false" aria-controls="page-more">Options</button>
+  </nav>
+
+  <main class="sheet">
+    <section class="page" id="page-buttons" role="tabpanel" aria-labelledby="tab-buttons">
+      <div class="group" id="buttons-list"></div>
+      <p class="note">Hidden buttons keep their shortcuts. Use ▲ / ▼ to reorder buttons.</p>
+
+      <div class="group spaced">
+        <div class="row">
+          <span class="label">Colored buttons</span>
+          <button type="button" class="switch" role="switch" id="opt-colors" aria-checked="false" aria-label="Colored buttons"></button>
+        </div>
+        <div class="row color-style">
+          <span class="label">Style</span>
+          <div class="choice" role="radiogroup" aria-label="Color style" id="opt-colorStyle">
+            <button type="button" role="radio" data-value="tint">Tinted</button>
+            <button type="button" role="radio" data-value="solid">Solid</button>
+          </div>
+        </div>
+      </div>
+      <p class="note">Gives each button its own color; click a color dot in the list to cycle it. Tinted is a soft wash, Solid fills the button.</p>
+    </section>
+
+    <section class="page hidden" id="page-keys" role="tabpanel" aria-labelledby="tab-keys">
+      <div class="group" id="keys-list"></div>
+      <p class="note">Click a shortcut box and press any key combo (works when the openClick panel is focused). Press Esc to cancel.</p>
+    </section>
+
+    <section class="page hidden" id="page-more" role="tabpanel" aria-labelledby="tab-more">
+      <h2 class="first">Panel</h2>
+      <div class="group">
+        <div class="row">
+          <span class="label">Button spacing</span>
+          <div class="choice" role="radiogroup" aria-label="Button spacing" id="opt-spacing">
+            <button type="button" role="radio" data-value="compact">Compact</button>
+            <button type="button" role="radio" data-value="standard">Standard</button>
+            <button type="button" role="radio" data-value="roomy">Roomy</button>
+          </div>
+        </div>
+      </div>
+      <p class="note">How much room there is around each button.</p>
+
+      <div class="group">
+        <div class="row">
+          <span class="label">Button alignment</span>
+          <div class="choice" role="radiogroup" aria-label="Button alignment" id="opt-align">
+            <button type="button" role="radio" data-value="left">Left</button>
+            <button type="button" role="radio" data-value="center">Center</button>
+            <button type="button" role="radio" data-value="right">Right</button>
+          </div>
+        </div>
+      </div>
+      <p class="note">Lines the buttons up at the left, center or right of the panel.</p>
+
+      <div class="group">
+        <div class="row">
+          <span class="label">Columns</span>
+          <div class="choice" role="radiogroup" aria-label="Columns" id="opt-columns">
+            <button type="button" role="radio" data-value="1">1</button>
+            <button type="button" role="radio" data-value="2">2</button>
+            <button type="button" role="radio" data-value="3">3</button>
+            <button type="button" role="radio" data-value="4">4</button>
+            <button type="button" role="radio" data-value="auto">Auto</button>
+          </div>
+        </div>
+      </div>
+      <p class="note">1 keeps a slim vertical column; Auto fits as many as the panel's width takes.</p>
+
+      <div class="group">
+        <div class="row">
+          <span class="label">Fill the panel</span>
+          <button type="button" class="switch" role="switch" id="opt-fill" aria-checked="false" aria-label="Fill the panel"></button>
+        </div>
+      </div>
+      <p class="note">Makes the buttons grow to fill the panel width.</p>
+
+      <div class="group">
+        <div class="row">
+          <span class="label">Button confirmation</span>
+          <button type="button" class="switch" role="switch" id="opt-flash" aria-checked="true" aria-label="Button confirmation"></button>
+        </div>
+      </div>
+      <p class="note">Flashes a button green when its action works, red when it doesn't.</p>
+
+      <div class="actions-bar">
+        <button type="button" class="pill" id="opt-reset">Reset to Defaults</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="js/tools.js"></script>
+  <script src="js/settings.js"></script>
+</body>
+</html>

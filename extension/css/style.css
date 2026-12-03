@@ -180,3 +180,135 @@ body {
 .tool.tool-error {
   box-shadow: 0 0 0 1.5px #f85149;
 }
+
+.tool.hidden-tool {
+  display: none;
+}
+
+/* Colored buttons: Tinted & Solid styles (Chromium 88 compatible) */
+.tool.colored-tint {
+  background: var(--oc-btn-tint, rgba(10, 124, 255, 0.22));
+  color: var(--oc-btn-color, #0a7cff);
+}
+
+.tool.colored-tint:hover {
+  background: var(--oc-btn-tint-hover, rgba(10, 124, 255, 0.34));
+  color: #ffffff;
+}
+
+.tool.colored-solid {
+  background: var(--oc-btn-color, #0a7cff);
+  color: #ffffff;
+}
+
+.tool.colored-solid:hover {
+  background: var(--oc-btn-color, #0a7cff);
+  filter: brightness(1.14);
+}
+
+/* Settings: Spacing */
+#toolbar[data-spacing="compact"] {
+  gap: 4px;
+  padding: 6px 4px;
+}
+
+#toolbar[data-spacing="standard"] {
+  gap: 7px;
+  padding: 8px 6px;
+}
+
+#toolbar[data-spacing="roomy"] {
+  gap: 11px;
+  padding: 10px 8px;
+}
+
+/* Settings: Alignment */
+#toolbar[data-align="left"] {
+  align-items: flex-start;
+  justify-items: start;
+  justify-content: start;
+}
+
+#toolbar[data-align="center"] {
+  align-items: center;
+  justify-items: center;
+  justify-content: center;
+}
+
+#toolbar[data-align="right"] {
+  align-items: flex-end;
+  justify-items: end;
+  justify-content: end;
+}
+
+/* Settings: Columns */
+#toolbar[data-columns="1"] {
+  display: flex;
+  flex-direction: column;
+}
+
+#toolbar[data-columns="2"] {
+  display: grid;
+  grid-template-columns: repeat(2, var(--oc-tool-size));
+}
+
+#toolbar[data-columns="3"] {
+  display: grid;
+  grid-template-columns: repeat(3, var(--oc-tool-size));
+}
+
+#toolbar[data-columns="4"] {
+  display: grid;
+  grid-template-columns: repeat(4, var(--oc-tool-size));
+}
+
+#toolbar[data-columns="auto"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, var(--oc-tool-size));
+}
+
+/* Settings: Fill the panel */
+#toolbar[data-fill="true"] {
+  display: grid;
+}
+
+#toolbar[data-fill="true"][data-columns="1"] {
+  grid-template-columns: 1fr;
+}
+
+#toolbar[data-fill="true"][data-columns="2"] {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+#toolbar[data-fill="true"][data-columns="3"] {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+#toolbar[data-fill="true"][data-columns="4"] {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+#toolbar[data-fill="true"][data-columns="auto"] {
+  grid-template-columns: repeat(auto-fill, minmax(var(--oc-tool-size), 1fr));
+}
+
+#toolbar[data-fill="true"] .tool {
+  max-width: none;
+}
+
+.oc-toast {
+  position: fixed;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  font-size: 10px;
+  line-height: 1.3;
+  background: rgba(248, 81, 73, 0.94);
+  color: #ffffff;
+  z-index: 9999;
+  pointer-events: none;
+  word-break: break-word;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
