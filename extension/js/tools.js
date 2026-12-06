@@ -139,6 +139,98 @@
   ];
 
   var STORAGE_KEY = "openClick.settings.v2";
+  var CURRENT_VERSION = "1.0.9";
+  var RELEASES_API = "https://api.github.com/repos/Ns345543/openClick/releases/latest";
+  var RELEASES_PAGE = "https://github.com/Ns345543/openClick/releases/latest";
+
+  function compareVersions(a, b) {
+    var pa = String(a || "").replace(/^v/i, "").split(".");
+    var pb = String(b || "").replace(/^v/i, "").split(".");
+    var len = Math.max(pa.length, pb.length);
+    for (var i = 0; i < len; i++) {
+      var na = parseInt(pa[i], 10) || 0;
+      var nb = parseInt(pb[i], 10) || 0;
+      if (na > nb) return 1;
+      if (na < nb) return -1;
+    }
+    return 0;
+  }
+
+  function checkLatestRelease(cb) {
+    if (typeof cb !== "function") return;
+    function handlePayload(raw) {
+      try {
+        var data = typeof raw === "string" ? JSON.parse(raw) : raw;
+        var tag = String((data && data.tag_name) || "").replace(/^v/i, "");
+        if (!tag) return cb(new Error("Missing tag"));
+        var url = (data && data.html_url) || RELEASES_PAGE;
+        var dl = url;
+        if (data && Array.isArray(data.assets)) {
+          for (var i = 0; i < data.assets.length; i++) {
+            var a = data.assets[i];
+            if (a && a.browser_download_url && /\.exe$/i.test(a.name || "")) {
+              dl = a.browser_download_url;
+              break;
+            }
+          }
+        }
+        cb(null, {
+          current: CURRENT_VERSION,
+          latest: tag,
+          hasUpdate: compareVersions(tag, CURRENT_VERSION) > 0,
+          url: url,
+          downloadUrl: dl
+        });
+      } catch (e) {
+        cb(e);
+      }
+    }
+    try {
+      var https = root.require("https");
+      var req = https.get(RELEASES_API, {
+        headers: { "User-Agent": "openClick/" + CURRENT_VERSION, "Accept": "application/vnd.github+json" }
+      }, function (res) {
+        if (res.statusCode && res.statusCode >= 400) {
+          res.resume();
+          return cb(new Error("HTTP " + res.statusCode));
+        }
+        var chunks = "";
+        res.setEncoding("utf8");
+        res.on("data", function (c) { chunks += c; });
+        res.on("end", function () { handlePayload(chunks); });
+      });
+      req.setTimeout(6000, function () {
+        try { req.destroy(new Error("Timeout")); } catch (eD) {}
+      });
+      req.on("error", function (err) { cb(err); });
+      return;
+    } catch (eNode) {}
+    try {
+      if (typeof root.fetch === "function") {
+        root.fetch(RELEASES_API).then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.json();
+        }).then(handlePayload).catch(cb);
+        return;
+      }
+    } catch (eFetch) {}
+    cb(new Error("Unavailable"));
+  }
+
+  function openExternalUrl(url) {
+    var target = String(url || RELEASES_PAGE);
+    try {
+      if (root.__adobe_cep__ && typeof root.__adobe_cep__.openURLInDefaultBrowser === "function") {
+        root.__adobe_cep__.openURLInDefaultBrowser(target);
+        return;
+      }
+    } catch (eCep) {}
+    try {
+      var cp = root.require("child_process");
+      var c = cp.spawn("cmd", ["/c", "start", "", target], { detached: true, stdio: "ignore", windowsHide: true });
+      if (c && typeof c.unref === "function") c.unref();
+    } catch (eCmd) {}
+  }
 
   function settingsFilePath() {
     try {
@@ -208,6 +300,8 @@
       qcFix: true,
       reverbFrames: 5,
       reverbSeconds: 3,
+      checkUpdates: true,
+      lastNotifiedRelease: "",
       shortcuts: {}
     };
   }
@@ -270,6 +364,8 @@
         qcFix: parsed.qcFix !== undefined ? !!parsed.qcFix : true,
         reverbFrames: clampInt(parsed.reverbFrames, 1, 60, 5),
         reverbSeconds: clampInt(parsed.reverbSeconds, 1, 15, 3),
+        checkUpdates: parsed.checkUpdates !== false,
+        lastNotifiedRelease: typeof parsed.lastNotifiedRelease === "string" ? parsed.lastNotifiedRelease : "",
         shortcuts: parsed.shortcuts && typeof parsed.shortcuts === "object" ? parsed.shortcuts : {}
       };
     } catch (e) {
@@ -300,9 +396,13 @@
     TOOLS: TOOLS,
     COLORS: COLORS,
     STORAGE_KEY: STORAGE_KEY,
+    CURRENT_VERSION: CURRENT_VERSION,
+    RELEASES_PAGE: RELEASES_PAGE,
     getSettingsStamp: getSettingsStamp,
     defaultSettings: defaultSettings,
     loadSettings: loadSettings,
-    saveSettings: saveSettings
+    saveSettings: saveSettings,
+    checkLatestRelease: checkLatestRelease,
+    openExternalUrl: openExternalUrl
   };
 })(typeof window !== "undefined" ? window : globalThis);

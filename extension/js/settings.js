@@ -328,6 +328,9 @@
     var qcFixSw = document.getElementById("opt-qcFix");
     if (qcFixSw) qcFixSw.setAttribute("aria-checked", state.qcFix ? "true" : "false");
 
+    var checkUpdatesSw = document.getElementById("opt-checkUpdates");
+    if (checkUpdatesSw) checkUpdatesSw.setAttribute("aria-checked", state.checkUpdates !== false ? "true" : "false");
+
     bindStepper("opt-cutFrames", function () { return state.cutFrames; }, function (v) { state.cutFrames = v; }, 1, 120, "frames");
     bindStepper("opt-reverbFrames", function () { return state.reverbFrames; }, function (v) { state.reverbFrames = v; }, 1, 60, "frames");
     bindStepper("opt-reverbSeconds", function () { return state.reverbSeconds; }, function (v) { state.reverbSeconds = v; }, 1, 15, "seconds");
@@ -376,6 +379,46 @@
     qcFixSw.addEventListener("click", function () {
       state.qcFix = !state.qcFix;
       commit(false);
+    });
+  }
+
+  var checkUpdatesSw = document.getElementById("opt-checkUpdates");
+  if (checkUpdatesSw) {
+    checkUpdatesSw.addEventListener("click", function () {
+      state.checkUpdates = state.checkUpdates === false;
+      commit(false);
+    });
+  }
+
+  var pendingDownloadUrl = "";
+  var checkNowBtn = document.getElementById("opt-checkNow");
+  var updateStatusEl = document.getElementById("opt-updateStatus");
+  if (checkNowBtn && updateStatusEl) {
+    checkNowBtn.addEventListener("click", function () {
+      if (pendingDownloadUrl) {
+        Cfg.openExternalUrl(pendingDownloadUrl);
+        return;
+      }
+      checkNowBtn.disabled = true;
+      updateStatusEl.textContent = "Checking GitHub\u2026";
+      updateStatusEl.style.color = "";
+      Cfg.checkLatestRelease(function (err, res) {
+        checkNowBtn.disabled = false;
+        if (err || !res) {
+          updateStatusEl.textContent = "Could not check for updates.";
+          return;
+        }
+        if (res.hasUpdate) {
+          pendingDownloadUrl = res.url || Cfg.RELEASES_PAGE;
+          updateStatusEl.textContent = "Update available: v" + res.latest;
+          updateStatusEl.style.color = "#4ade80";
+          checkNowBtn.textContent = "Download v" + res.latest;
+          checkNowBtn.classList.add("primary");
+        } else {
+          updateStatusEl.textContent = "Up to date (v" + res.current + ")";
+          updateStatusEl.style.color = "";
+        }
+      });
     });
   }
 

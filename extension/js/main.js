@@ -693,4 +693,21 @@
   applySettings(true);
   setActiveTool(layerButton);
   initThemeSync();
+
+  setTimeout(function () {
+    if (window.__openClickUpdateChecked || !window.OpenClickConfig || typeof window.OpenClickConfig.checkLatestRelease !== "function") {
+      return;
+    }
+    var cfg = window.OpenClickConfig.loadSettings();
+    if (cfg.checkUpdates === false) return;
+    window.__openClickUpdateChecked = true;
+    window.OpenClickConfig.checkLatestRelease(function (err, res) {
+      if (err || !res || !res.hasUpdate) return;
+      var latestCfg = window.OpenClickConfig.loadSettings();
+      if (latestCfg.lastNotifiedRelease === res.latest) return;
+      latestCfg.lastNotifiedRelease = res.latest;
+      window.OpenClickConfig.saveSettings(latestCfg);
+      showNotice("New update v" + res.latest + " available \u2014 open Settings to download", "ok");
+    });
+  }, 2500);
 })();
