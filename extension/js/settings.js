@@ -4,12 +4,22 @@
   var Cfg = window.OpenClickConfig;
   var state = Cfg.loadSettings();
   var recordingTarget = null;
+  var iconCounter = 0;
+
+  var GRIP_SVG = '<svg viewBox="0 0 14 10" aria-hidden="true"><path d="M1,1.25 H13 M1,5 H13 M1,8.75 H13"/></svg>';
 
   function toolById(id) {
     for (var i = 0; i < Cfg.TOOLS.length; i++) {
       if (Cfg.TOOLS[i].id === id) return Cfg.TOOLS[i];
     }
     return null;
+  }
+
+  function uniqueSvg(svg) {
+    iconCounter++;
+    return String(svg || "")
+      .replace(/id="([\w-]+)"/g, 'id="$1-' + iconCounter + '"')
+      .replace(/url\(#([\w-]+)\)/g, 'url(#$1-' + iconCounter + ')');
   }
 
   function nextColor(currentHex) {
@@ -21,12 +31,11 @@
     return Cfg.COLORS[0];
   }
 
-  function commit() {
+  function commit(rebuildOrder) {
     Cfg.saveSettings(state);
-    render();
+    updateUI(!!rebuildOrder);
   }
 
-  // Tabs
   var tabs = [
     { tab: document.getElementById("tab-buttons"), page: document.getElementById("page-buttons") },
     { tab: document.getElementById("tab-keys"), page: document.getElementById("page-keys") },
@@ -47,92 +56,119 @@
     })(t);
   }
 
-  function renderButtonsPage() {
-    var list = document.getElementById("buttons-list");
-    if (!list) return;
-    list.innerHTML = "";
+  // Build Buttons rows once so switches & color dots animate smoothly in place.
+  var buttonRows = {};
+  var buttonsList = document.getElementById("buttons-list");
+  var dragId = "";
 
-    for (var i = 0; i < state.order.length; i++) {
-      (function (idx, id) {
-        var tool = toolById(id);
-        if (!tool) return;
+  function buildButtonsRows() {
+    if (!buttonsList) return;
+    buttonsList.innerHTML = "";
+    buttonRows = {};
 
+    for (var i = 0; i < Cfg.TOOLS.length; i++) {
+      (function (tool) {
+        var id = tool.id;
         var row = document.createElement("div");
         row.className = "row";
+        row.setAttribute("draggable", "true");
+
+        row.addEventListener("dragstart", function (ev) {
+          dragId = id;
+          row.classList.add("dragging");
+          if (ev.dataTransfer) {
+            ev.dataTransfer.effectAllowed = "move";
+            ev.dataTransfer.setData("text/plain", id);
+          }
+        });
+        row.addEventListener("dragend", function () {
+          dragId = "";
+          row.classList.remove("dragging");
+        });
+        row.addEventListener("dragover", function (ev) {
+          if (!dragId || dragId === id) return;
+          ev.preventDefault();
+          row.classList.add("drag-over");
+        });
+        row.addEventListener("dragleave", function () {
+          row.classList.remove("drag-over");
+        });
+        row.addEventListener("drop", function (ev) {
+          row.classList.remove("drag-over");
+          if (!dragId || dragId === id) return;
+          ev.preventDefault();
+          var from = state.order.indexOf(dragId);
+          var to = state.order.indexOf(id);
+          if (from !== -1 && to !== -1) {
+            state.order.splice(from, 1);
+            state.order.splice(to, 0, dragId);
+            commit(true);
+          }
+        });
 
         var main = document.createElement("div");
         main.className = "row-main";
 
-        var dot = document.createElement("button");
-        dot.type = "button";
-        dot.className = "color-dot";
-        dot.style.backgroundColor = state.buttonColors[id] || Cfg.COLORS[0].hex;
-        dot.title = "Change button color";
-        dot.addEventListener("click", function () {
-          state.buttonColors[id] = nextColor(state.buttonColors[id]).hex;
-          commit();
-        });
+        var ico = document.createElement("div");
+        ico.className = "tool-row-icon";
+        ico.innerHTML = uniqueSvg(tool.svg);
 
-        var text = document.createElement("div");
-        text.className = "row-text";
         var lbl = document.createElement("span");
         lbl.className = "label";
         lbl.textContent = tool.name;
-        var sub = document.createElement("span");
-        sub.className = "sub";
-        sub.textContent = tool.about;
-        text.appendChild(lbl);
-        text.appendChild(sub);
 
-        main.appendChild(dot);
-        main.appendChild(text);
+        main.appendChild(ico);
+        main.appendChild(lbl);
 
         var controls = document.createElement("div");
         controls.className = "row-controls";
 
-        var up = document.createElement("button");
-        up.type = "button";
-        up.className = "move-btn";
-        up.textContent = "▲";
-        up.disabled = idx === 0;
-        up.addEventListener("click", function () {
-          var tmp = state.order[idx - 1];
-          state.order[idx - 1] = state.order[idx];
-          state.order[idx] = tmp;
-          commit();
-        });
-
-        var down = document.createElement("button");
-        down.type = "button";
-        down.className = "move-btn";
-        down.textContent = "▼";
-        down.disabled = idx === state.order.length - 1;
-        down.addEventListener("click", function () {
-          var tmp = state.order[idx + 1];
-          state.order[idx + 1] = state.order[idx];
-          state.order[idx] = tmp;
-          commit();
+        var dot = document.createElement("button");
+        dot.type = "button";
+        dot.className = "color-dot";
+        dot.title = "Change button color";
+        dot.addEventListener("click", function () {
+          state.buttonColors[id] = nextColor(state.buttonColors[id]).hex;
+          commit(false);
         });
 
         var sw = document.createElement("button");
         sw.type = "button";
         sw.className = "switch";
         sw.setAttribute("role", "switch");
-        sw.setAttribute("aria-checked", state.hidden[id] ? "false" : "true");
         sw.setAttribute("aria-label", "Show " + tool.name);
         sw.addEventListener("click", function () {
           state.hidden[id] = !state.hidden[id];
-          commit();
+          commit(false);
         });
 
-        controls.appendChild(up);
-        controls.appendChild(down);
+        var grip = document.createElement("span");
+        grip.className = "grip";
+        grip.title = "Drag to reorder";
+        grip.innerHTML = GRIP_SVG;
+
+        controls.appendChild(dot);
         controls.appendChild(sw);
+        controls.appendChild(grip);
 
         row.appendChild(main);
         row.appendChild(controls);
-        list.appendChild(row);
-      })(i, state.order[i]);
+        buttonRows[id] = { row: row, dot: dot, sw: sw };
+      })(Cfg.TOOLS[i]);
+    }
+  }
+
+  function updateButtonsPage(reorder) {
+    if (buttonsList && (reorder || buttonsList.children.length === 0)) {
+      for (var i = 0; i < state.order.length; i++) {
+        var entry = buttonRows[state.order[i]];
+        if (entry) buttonsList.appendChild(entry.row);
+      }
+    }
+    for (var id in buttonRows) {
+      var r = buttonRows[id];
+      r.dot.style.backgroundColor = state.buttonColors[id] || Cfg.COLORS[0].hex;
+      r.sw.setAttribute("aria-checked", state.hidden[id] ? "false" : "true");
     }
 
     var colorsSw = document.getElementById("opt-colors");
@@ -145,6 +181,14 @@
     }
   }
 
+  function clickBadge(click) {
+    if (click === "shift") return "Shift+Click";
+    if (click === "ctrl") return "Ctrl+Click";
+    if (click === "alt") return "Alt+Click";
+    if (click === "shift+alt") return "Shift+Alt+Click";
+    return "";
+  }
+
   function formatCombo(e) {
     var key = e.key;
     if (!key || key === "Control" || key === "Shift" || key === "Alt" || key === "Meta") return "";
@@ -152,8 +196,7 @@
     if (e.ctrlKey || e.metaKey) parts.push("Ctrl");
     if (e.altKey) parts.push("Alt");
     if (e.shiftKey) parts.push("Shift");
-    var cleanKey = key.length === 1 ? key.toUpperCase() : key;
-    parts.push(cleanKey);
+    parts.push(key.length === 1 ? key.toUpperCase() : key);
     return parts.join("+");
   }
 
@@ -164,48 +207,68 @@
 
     for (var i = 0; i < state.order.length; i++) {
       var tool = toolById(state.order[i]);
-      if (!tool || !tool.modes) continue;
+      if (!tool || !tool.modes || !tool.modes.length) continue;
       for (var m = 0; m < tool.modes.length; m++) {
-        (function (mode) {
+        (function (tObj, mode, isPrimary) {
           var row = document.createElement("div");
-          row.className = "row";
+          row.className = "row" + (isPrimary ? "" : " sub-mode");
+
+          var main = document.createElement("div");
+          main.className = "row-main";
+          if (isPrimary) {
+            var ico = document.createElement("div");
+            ico.className = "tool-row-icon";
+            ico.innerHTML = uniqueSvg(tObj.svg);
+            main.appendChild(ico);
+          }
 
           var lbl = document.createElement("span");
           lbl.className = "label";
-          lbl.textContent = mode.name;
+          lbl.textContent = isPrimary ? tObj.name : mode.name;
+          main.appendChild(lbl);
 
           var controls = document.createElement("div");
           controls.className = "row-controls";
 
+          var badge = clickBadge(mode.click);
+          if (badge) {
+            var cap = document.createElement("span");
+            cap.className = "click-cap";
+            cap.textContent = badge;
+            controls.appendChild(cap);
+          }
+
+          var hasKey = !!state.shortcuts[mode.id];
           var btn = document.createElement("button");
           btn.type = "button";
-          btn.className = "key-btn" + (recordingTarget === mode.id ? " recording" : "");
+          btn.className = "key-btn" + (hasKey ? " has-key" : "") + (recordingTarget === mode.id ? " recording" : "");
           btn.textContent = recordingTarget === mode.id
             ? "Press keys..."
-            : (state.shortcuts[mode.id] || "Set shortcut");
+            : (state.shortcuts[mode.id] || "None");
           btn.addEventListener("click", function () {
             recordingTarget = recordingTarget === mode.id ? null : mode.id;
             renderKeysPage();
           });
-
-          var clear = document.createElement("button");
-          clear.type = "button";
-          clear.className = "key-clear";
-          clear.textContent = "✕";
-          clear.title = "Clear shortcut";
-          clear.style.visibility = state.shortcuts[mode.id] ? "visible" : "hidden";
-          clear.addEventListener("click", function () {
-            delete state.shortcuts[mode.id];
-            if (recordingTarget === mode.id) recordingTarget = null;
-            commit();
-          });
-
           controls.appendChild(btn);
-          controls.appendChild(clear);
-          row.appendChild(lbl);
+
+          if (hasKey) {
+            var clear = document.createElement("button");
+            clear.type = "button";
+            clear.className = "key-clear";
+            clear.textContent = "✕";
+            clear.title = "Clear shortcut";
+            clear.addEventListener("click", function () {
+              delete state.shortcuts[mode.id];
+              if (recordingTarget === mode.id) recordingTarget = null;
+              commit(false);
+            });
+            controls.appendChild(clear);
+          }
+
+          row.appendChild(main);
           row.appendChild(controls);
           list.appendChild(row);
-        })(tool.modes[m]);
+        })(tool, tool.modes[m], m === 0);
       }
     }
   }
@@ -226,30 +289,61 @@
     }
   }
 
-  function renderOptionsPage() {
-    setChoiceGroup("opt-colorStyle", state.colorStyle, function (v) { state.colorStyle = v; commit(); });
-    setChoiceGroup("opt-spacing", state.spacing, function (v) { state.spacing = v; commit(); });
-    setChoiceGroup("opt-align", state.align, function (v) { state.align = v; commit(); });
-    setChoiceGroup("opt-columns", state.columns, function (v) { state.columns = v; commit(); });
+  function bindStepper(id, getVal, setVal, min, max, unit) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    var valSpan = el.querySelector(".value");
+    if (valSpan) {
+      var v = getVal();
+      valSpan.textContent = v + " " + (v === 1 ? unit.replace(/s$/, "") : unit);
+    }
+    var btns = el.querySelectorAll("button[data-step]");
+    for (var i = 0; i < btns.length; i++) {
+      if (btns[i].dataset.bound) continue;
+      btns[i].dataset.bound = "1";
+      btns[i].addEventListener("click", function (ev) {
+        var delta = parseInt(ev.currentTarget.getAttribute("data-step"), 10) || 0;
+        var next = Math.max(min, Math.min(max, getVal() + delta));
+        setVal(next);
+        commit(false);
+      });
+    }
+  }
+
+  function updateOptionsPage() {
+    setChoiceGroup("opt-colorStyle", state.colorStyle, function (v) { state.colorStyle = v; commit(false); });
+    setChoiceGroup("opt-spacing", state.spacing, function (v) { state.spacing = v; commit(false); });
+    setChoiceGroup("opt-align", state.align, function (v) { state.align = v; commit(false); });
+    setChoiceGroup("opt-columns", state.columns, function (v) { state.columns = v; commit(false); });
 
     var fillSw = document.getElementById("opt-fill");
     if (fillSw) fillSw.setAttribute("aria-checked", state.fill ? "true" : "false");
 
     var flashSw = document.getElementById("opt-flash");
     if (flashSw) flashSw.setAttribute("aria-checked", state.flash ? "true" : "false");
+
+    var clearMotionSw = document.getElementById("opt-clearMotion");
+    if (clearMotionSw) clearMotionSw.setAttribute("aria-checked", state.clearMotion ? "true" : "false");
+
+    var qcFixSw = document.getElementById("opt-qcFix");
+    if (qcFixSw) qcFixSw.setAttribute("aria-checked", state.qcFix ? "true" : "false");
+
+    bindStepper("opt-cutFrames", function () { return state.cutFrames; }, function (v) { state.cutFrames = v; }, 1, 120, "frames");
+    bindStepper("opt-reverbFrames", function () { return state.reverbFrames; }, function (v) { state.reverbFrames = v; }, 1, 60, "frames");
+    bindStepper("opt-reverbSeconds", function () { return state.reverbSeconds; }, function (v) { state.reverbSeconds = v; }, 1, 15, "seconds");
   }
 
-  function render() {
-    renderButtonsPage();
-    renderKeysPage();
-    renderOptionsPage();
+  function updateUI(rebuildOrder) {
+    updateButtonsPage(rebuildOrder);
+    if (rebuildOrder || recordingTarget !== null) renderKeysPage();
+    updateOptionsPage();
   }
 
   var colorsSw = document.getElementById("opt-colors");
   if (colorsSw) {
     colorsSw.addEventListener("click", function () {
       state.colorsEnabled = !state.colorsEnabled;
-      commit();
+      commit(false);
     });
   }
 
@@ -257,7 +351,7 @@
   if (fillSw) {
     fillSw.addEventListener("click", function () {
       state.fill = !state.fill;
-      commit();
+      commit(false);
     });
   }
 
@@ -265,7 +359,36 @@
   if (flashSw) {
     flashSw.addEventListener("click", function () {
       state.flash = !state.flash;
-      commit();
+      commit(false);
+    });
+  }
+
+  var clearMotionSw = document.getElementById("opt-clearMotion");
+  if (clearMotionSw) {
+    clearMotionSw.addEventListener("click", function () {
+      state.clearMotion = !state.clearMotion;
+      commit(false);
+    });
+  }
+
+  var qcFixSw = document.getElementById("opt-qcFix");
+  if (qcFixSw) {
+    qcFixSw.addEventListener("click", function () {
+      state.qcFix = !state.qcFix;
+      commit(false);
+    });
+  }
+
+  var doneBtn = document.getElementById("opt-done");
+  if (doneBtn) {
+    doneBtn.addEventListener("click", function () {
+      try {
+        if (window.__adobe_cep__ && typeof window.__adobe_cep__.closeExtension === "function") {
+          window.__adobe_cep__.closeExtension();
+          return;
+        }
+      } catch (e) {}
+      window.close();
     });
   }
 
@@ -274,7 +397,7 @@
     resetBtn.addEventListener("click", function () {
       state = Cfg.defaultSettings();
       recordingTarget = null;
-      commit();
+      commit(true);
     });
   }
 
@@ -290,8 +413,22 @@
     if (!combo) return;
     state.shortcuts[recordingTarget] = combo;
     recordingTarget = null;
-    commit();
+    commit(true);
   });
 
-  render();
+  // Keep Settings synced if user drags buttons in the panel.
+  var lastStamp = Cfg.getSettingsStamp ? Cfg.getSettingsStamp() : "";
+  setInterval(function () {
+    if (!Cfg.getSettingsStamp) return;
+    var s = Cfg.getSettingsStamp();
+    if (s && s !== lastStamp) {
+      lastStamp = s;
+      state = Cfg.loadSettings();
+      updateUI(true);
+    }
+  }, 250);
+
+  buildButtonsRows();
+  updateUI(true);
+  renderKeysPage();
 })();

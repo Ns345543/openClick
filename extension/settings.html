@@ -11,7 +11,8 @@
   <header class="brand-header">
     <h1>
       <span class="brand-title">openClick</span>
-      <span class="brand-version">v1.0.5</span>
+      <span class="brand-divider" aria-hidden="true"></span>
+      <span class="brand-version">v1.0.6</span>
     </h1>
   </header>
 
@@ -24,12 +25,12 @@
   <main class="sheet">
     <section class="page" id="page-buttons" role="tabpanel" aria-labelledby="tab-buttons">
       <div class="group" id="buttons-list"></div>
-      <p class="note">Hidden buttons keep their shortcuts. Use ▲ / ▼ to reorder buttons.</p>
+      <p class="note">Drag to reorder, here or in the panel. Hidden buttons keep their shortcuts.</p>
 
       <div class="group spaced">
         <div class="row">
           <span class="label">Colored buttons</span>
-          <button type="button" class="switch" role="switch" id="opt-colors" aria-checked="false" aria-label="Colored buttons"></button>
+          <button type="button" class="switch" role="switch" id="opt-colors" aria-checked="true" aria-label="Colored buttons"></button>
         </div>
         <div class="row color-style">
           <span class="label">Style</span>
@@ -39,16 +40,16 @@
           </div>
         </div>
       </div>
-      <p class="note">Gives each button its own color; click a color dot in the list to cycle it. Tinted is a soft wash, Solid fills the button.</p>
+      <p class="note">Gives each button its own color; click a dot in the list to change it. Tinted is a soft wash, Solid fills the button.</p>
     </section>
 
     <section class="page hidden" id="page-keys" role="tabpanel" aria-labelledby="tab-keys">
       <div class="group" id="keys-list"></div>
-      <p class="note">Click a shortcut box and press any key combo (works when the openClick panel is focused). Press Esc to cancel.</p>
+      <p class="note">Click a shortcut to set or change it. Press Esc to cancel.</p>
     </section>
 
     <section class="page hidden" id="page-more" role="tabpanel" aria-labelledby="tab-more">
-      <h2 class="first">Panel</h2>
+      <h2 class="section-title first">Panel</h2>
       <div class="group">
         <div class="row">
           <span class="label">Button spacing</span>
@@ -77,15 +78,15 @@
         <div class="row">
           <span class="label">Columns</span>
           <div class="choice" role="radiogroup" aria-label="Columns" id="opt-columns">
+            <button type="button" role="radio" data-value="auto">Auto</button>
             <button type="button" role="radio" data-value="1">1</button>
             <button type="button" role="radio" data-value="2">2</button>
             <button type="button" role="radio" data-value="3">3</button>
             <button type="button" role="radio" data-value="4">4</button>
-            <button type="button" role="radio" data-value="auto">Auto</button>
           </div>
         </div>
       </div>
-      <p class="note">1 keeps a slim vertical column; Auto fits as many as the panel's width takes.</p>
+      <p class="note">Auto fits as many as the panel's width takes, like the Tools panel.</p>
 
       <div class="group">
         <div class="row">
@@ -93,7 +94,7 @@
           <button type="button" class="switch" role="switch" id="opt-fill" aria-checked="false" aria-label="Fill the panel"></button>
         </div>
       </div>
-      <p class="note">Makes the buttons grow to fill the panel width.</p>
+      <p class="note">Makes the buttons grow to fill the panel.</p>
 
       <div class="group">
         <div class="row">
@@ -103,11 +104,64 @@
       </div>
       <p class="note">Flashes a button green when its action works, red when it doesn't.</p>
 
-      <div class="actions-bar">
-        <button type="button" class="pill" id="opt-reset">Reset to Defaults</button>
+      <h2 class="section-title">Adjustment Layer</h2>
+      <div class="group">
+        <div class="row">
+          <span class="label">Length on cuts</span>
+          <div class="stepper" id="opt-cutFrames" role="group" aria-label="Length on cuts">
+            <button type="button" data-step="-1" aria-label="Shorter">&minus;</button>
+            <span class="value" aria-live="polite">10 frames</span>
+            <button type="button" data-step="1" aria-label="Longer">+</button>
+          </div>
+        </div>
       </div>
+      <p class="note">Ctrl-click Adjustment Layer to put a layer this long on every cut.</p>
+
+      <h2 class="section-title">Clip Effects</h2>
+      <div class="group">
+        <div class="row">
+          <span class="label">Reset Motion and Opacity</span>
+          <button type="button" class="switch" role="switch" id="opt-clearMotion" aria-checked="true" aria-label="Reset Motion and Opacity"></button>
+        </div>
+      </div>
+      <p class="note">Alt-click Clip Effects also resets Position, Scale, Rotation and Opacity.</p>
+
+      <h2 class="section-title">QC Check</h2>
+      <div class="group">
+        <div class="row">
+          <span class="label">Fix problems automatically</span>
+          <button type="button" class="switch" role="switch" id="opt-qcFix" aria-checked="true" aria-label="Fix problems automatically"></button>
+        </div>
+      </div>
+      <p class="note">Closes empty gaps itself. Off, QC Check only adds markers.</p>
+
+      <h2 class="section-title">Reverb Cut</h2>
+      <div class="group">
+        <div class="row">
+          <span class="label">Cut length</span>
+          <div class="stepper" id="opt-reverbFrames" role="group" aria-label="Cut length">
+            <button type="button" data-step="-1" aria-label="Shorter">&minus;</button>
+            <span class="value" aria-live="polite">5 frames</span>
+            <button type="button" data-step="1" aria-label="Longer">+</button>
+          </div>
+        </div>
+        <div class="row">
+          <span class="label">Echo length</span>
+          <div class="stepper" id="opt-reverbSeconds" role="group" aria-label="Echo length">
+            <button type="button" data-step="-1" aria-label="Shorter">&minus;</button>
+            <span class="value" aria-live="polite">3 seconds</span>
+            <button type="button" data-step="1" aria-label="Longer">+</button>
+          </div>
+        </div>
+      </div>
+      <p class="note">How much before the cut goes into the echo, and how long the reverb rings out.</p>
     </section>
   </main>
+
+  <footer class="footer-bar">
+    <button type="button" class="footer-link" id="opt-reset">Restore Defaults</button>
+    <button type="button" class="pill primary" id="opt-done">Done</button>
+  </footer>
 
   <script src="js/tools.js"></script>
   <script src="js/settings.js"></script>
