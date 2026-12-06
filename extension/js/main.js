@@ -14,11 +14,12 @@
   var nestButton = document.getElementById("nest-clips");
   var reverbButton = document.getElementById("reverb-cut");
   var deleteTracksButton = document.getElementById("delete-empty-tracks");
+  var curveButton = document.getElementById("open-curve");
   var settingsButton = document.getElementById("open-settings");
   var buttons = [
     layerButton, colorMatteButton, newSeqButton, staircaseButton,
     freezeButton, fitButton, attrButton, qcButton, gridButton,
-    nestButton, reverbButton, deleteTracksButton, settingsButton
+    nestButton, reverbButton, deleteTracksButton, curveButton, settingsButton
   ].filter(Boolean);
   var pending = false;
   var currentSettings = window.OpenClickConfig ? window.OpenClickConfig.loadSettings() : { flash: true, shortcuts: {} };
@@ -228,7 +229,23 @@
     setBusy(true, activeButton);
     setActiveTool(activeButton);
 
-    var wrappedScript = "(function(){if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.47'){$.evalFile(new File(" + scriptString(hostPath()) + "));}return " + script + ";})()";
+    var wrappedScript = [
+      "(function(){",
+      "try{",
+      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.52'){",
+      "$.evalFile(new File(" + scriptString(hostPath()) + "));",
+      "}",
+      "return " + script + ";",
+      "}catch(e){",
+      "var m=String(e&&e.message?e.message:e)",
+      ".replace(/\\\\/g,'\\\\\\\\')",
+      ".replace(/\"/g,'\\\\\"')",
+      ".replace(/\\r|\\n/g,' ');",
+      "if(e&&e.line){m+=' (line '+e.line+')';}",
+      "return '{\"ok\":false,\"code\":\"EVAL_ERROR\",\"message\":\"'+m+'\"}';",
+      "}",
+      "})()"
+    ].join("");
 
     var settled = false;
     var timeout = setTimeout(function () {
@@ -432,6 +449,142 @@
 
   var lastSettingsStamp = null;
 
+  var SPACING_SPECS = {
+    compact: { size: 28, gap: 3, pad: 4 },
+    standard: { size: 30, gap: 5, pad: 6 },
+    roomy: { size: 34, gap: 9, pad: 8 }
+  };
+
+  function fitSquareForGrid(count, cols, gap, pad, viewW, viewH, minSize, maxSize) {
+    var safeCols = Math.max(1, cols);
+    var rows = Math.ceil(count / safeCols);
+    var usableW = Math.max(16, viewW - pad * 2);
+    var usableH = Math.max(16, viewH - pad * 2);
+    var fromW = (usableW - (safeCols - 1) * gap) / safeCols;
+    var fromH = (usableH - Math.max(0, rows - 1) * gap) / Math.max(1, rows);
+    var raw = Math.min(fromW, fromH);
+    var widthFloor = Math.max(14, Math.floor(fromW));
+    var effectiveMin = Math.min(minSize, widthFloor);
+    return Math.floor(Math.max(effectiveMin, Math.min(maxSize, raw)));
+  }
+
+  function layoutToolbar() {
+    if (!toolbar) return;
+    var visibleButtons = [];
+    for (var i = 0; i < buttons.length; i++) {
+      if (!buttons[i].classList.contains("hidden-tool")) {
+        visibleButtons.push(buttons[i]);
+      }
+    }
+    var count = visibleButtons.length;
+    if (!count) return;
+
+    var spacingKey = currentSettings && currentSettings.spacing ? currentSettings.spacing : "standard";
+    var spec = SPACING_SPECS[spacingKey] || SPACING_SPECS.standard;
+    var gap = spec.gap;
+    var pad = spec.pad;
+
+    var viewW = toolbar.clientWidth || window.innerWidth || 44;
+    var viewH = toolbar.clientHeight || window.innerHeight || 240;
+
+    var colSetting = currentSettings ? currentSettings.columns : "auto";
+    var fixedCols =
+      colSetting === "1" || colSetting === "2" || colSetting === "3" || colSetting === "4"
+        ? Number(colSetting)
+        : 0;
+    var isFill = Boolean(currentSettings && currentSettings.fill);
+    var isFit = Boolean(currentSettings && currentSettings.fit);
+    var align =
+      currentSettings && (currentSettings.align === "left" || currentSettings.align === "right")
+        ? currentSettings.align
+        : "center";
+
+    var cols = fixedCols || 1;
+    var toolSize = spec.size;
+    var isWide = viewW > 134;
+
+    if (isFill) {
+      var maxFillCap = isWide ? 140 : 72;
+      var minFillFloor = isFit ? 18 : 24;
+      if (!fixedCols) {
+        var bestScore = -1;
+        cols = 1;
+        for (var c = 1; c <= count; c++) {
+          var cand = fitSquareForGrid(count, c, gap, pad, viewW, viewH, minFillFloor, maxFillCap);
+          if (cand > bestScore) {
+            bestScore = cand;
+            cols = c;
+          }
+        }
+      }
+      toolSize = fitSquareForGrid(count, cols, gap, pad, viewW, viewH, minFillFloor, maxFillCap);
+    } else if (isFit) {
+      if (!fixedCols) {
+        var maxPossibleCols = Math.max(
+          1,
+          Math.min(count, Math.floor((viewW - pad * 2 + gap) / (18 + gap)))
+        );
+        var bestFitScore = -1;
+        cols = 1;
+        for (var fc = 1; fc <= maxPossibleCols; fc++) {
+          var fitCand = fitSquareForGrid(count, fc, gap, pad, viewW, viewH, 18, spec.size);
+          if (fitCand > bestFitScore) {
+            bestFitScore = fitCand;
+            cols = fc;
+          }
+        }
+      }
+      toolSize = fitSquareForGrid(count, cols, gap, pad, viewW, viewH, 18, spec.size);
+    } else {
+      if (!fixedCols) {
+        cols = Math.max(
+          1,
+          Math.min(count, Math.floor((viewW - pad * 2 + gap) / (spec.size + gap)))
+        );
+      }
+      var maxWidthPerCol = Math.floor((Math.max(16, viewW - pad * 2) - (cols - 1) * gap) / cols);
+      toolSize = Math.max(16, Math.min(spec.size, maxWidthPerCol));
+    }
+
+    var iconScale = isFill ? 0.54 : 0.62;
+    var iconMin = isFill ? 14 : 12;
+    var iconMax = isFill ? 64 : 22;
+    var iconSize = Math.round(Math.max(iconMin, Math.min(iconMax, toolSize * iconScale)));
+    var radius = Math.max(4, Math.round(toolSize * 0.16));
+
+    var tStyle = toolbar.style;
+    tStyle.setProperty("--oc-tool-size", toolSize + "px");
+    tStyle.setProperty("--oc-icon-size", iconSize + "px");
+    tStyle.setProperty("--oc-tool-gap", gap + "px");
+    tStyle.setProperty("--oc-tool-radius", radius + "px");
+    tStyle.setProperty("--oc-toolbar-padding", pad + "px");
+    tStyle.gridTemplateColumns = "repeat(" + cols + ", " + toolSize + "px)";
+
+    var gridW = cols * toolSize + Math.max(0, cols - 1) * gap;
+    var freeX = Math.max(0, viewW - gridW - pad * 2);
+    if (align === "left") {
+      tStyle.paddingLeft = pad + "px";
+      tStyle.paddingRight = pad + "px";
+    } else if (align === "right") {
+      tStyle.paddingLeft = (pad + freeX) + "px";
+      tStyle.paddingRight = pad + "px";
+    } else {
+      tStyle.paddingLeft = (pad + Math.floor(freeX / 2)) + "px";
+      tStyle.paddingRight = (pad + Math.ceil(freeX / 2)) + "px";
+    }
+
+    var rows = Math.ceil(count / cols);
+    var gridH = rows * toolSize + Math.max(0, rows - 1) * gap;
+    var freeY = viewH - gridH - pad * 2;
+    if (isFill && freeY > 0) {
+      tStyle.paddingTop = (pad + Math.floor(freeY / 2)) + "px";
+      tStyle.paddingBottom = (pad + Math.ceil(freeY / 2)) + "px";
+    } else {
+      tStyle.paddingTop = pad + "px";
+      tStyle.paddingBottom = pad + "px";
+    }
+  }
+
   function applySettings(force) {
     if (!window.OpenClickConfig || !toolbar) return;
     var stamp = window.OpenClickConfig.getSettingsStamp ? window.OpenClickConfig.getSettingsStamp() : "";
@@ -444,6 +597,7 @@
     toolbar.setAttribute("data-align", currentSettings.align);
     toolbar.setAttribute("data-columns", currentSettings.columns);
     toolbar.setAttribute("data-fill", currentSettings.fill ? "true" : "false");
+    toolbar.setAttribute("data-fit", currentSettings.fit ? "true" : "false");
 
     var map = {
       "add-layer": layerButton,
@@ -457,7 +611,8 @@
       "transparency-grid": gridButton,
       "nest-clips": nestButton,
       "reverb-cut": reverbButton,
-      "delete-empty-tracks": deleteTracksButton
+      "delete-empty-tracks": deleteTracksButton,
+      "open-curve": curveButton
     };
 
     for (var i = 0; i < currentSettings.order.length; i++) {
@@ -482,6 +637,20 @@
     if (settingsButton) {
       toolbar.appendChild(settingsButton);
     }
+    layoutToolbar();
+  }
+
+  function openCurveWindow() {
+    var cep = window.__adobe_cep__;
+    if (cep && typeof cep.requestOpenExtension === "function") {
+      try {
+        cep.requestOpenExtension("com.openclick2.curve", "");
+        return;
+      } catch (eReq) {}
+    }
+    try {
+      window.open("curve.html", "openClickCurve", "width=520,height=440");
+    } catch (eWin) {}
   }
 
   function openSettingsWindow() {
@@ -536,6 +705,7 @@
     else if (modeId === "nest-clips:alt") nestClips({ shiftKey: false, altKey: true });
     else if (modeId === "reverb-cut") reverbCut();
     else if (modeId === "delete-empty-tracks") deleteEmptyTracks();
+    else if (modeId === "open-curve") openCurveWindow();
   }
 
   document.addEventListener("keydown", function (e) {
@@ -557,6 +727,9 @@
           ? (idx + 1) % buttons.length
           : (idx - 1 + buttons.length) % buttons.length;
         buttons[next].focus();
+        if (typeof buttons[next].scrollIntoView === "function") {
+          buttons[next].scrollIntoView({ block: "nearest" });
+        }
       }
     }
   });
@@ -573,6 +746,7 @@
   if (nestButton) nestButton.addEventListener("click", nestClips);
   if (reverbButton) reverbButton.addEventListener("click", reverbCut);
   if (deleteTracksButton) deleteTracksButton.addEventListener("click", deleteEmptyTracks);
+  if (curveButton) curveButton.addEventListener("click", openCurveWindow);
   if (settingsButton) settingsButton.addEventListener("click", openSettingsWindow);
 
   // Native floating rounded hover tooltip (never clipped by narrow panel)
@@ -693,6 +867,10 @@
   applySettings(true);
   setActiveTool(layerButton);
   initThemeSync();
+  if (typeof window.ResizeObserver === "function" && toolbar) {
+    new window.ResizeObserver(layoutToolbar).observe(toolbar);
+  }
+  window.addEventListener("resize", layoutToolbar);
 
   setTimeout(function () {
     if (window.__openClickUpdateChecked || !window.OpenClickConfig || typeof window.OpenClickConfig.checkLatestRelease !== "function") {

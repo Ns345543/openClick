@@ -319,6 +319,9 @@
     var fillSw = document.getElementById("opt-fill");
     if (fillSw) fillSw.setAttribute("aria-checked", state.fill ? "true" : "false");
 
+    var fitSw = document.getElementById("opt-fit");
+    if (fitSw) fitSw.setAttribute("aria-checked", state.fit ? "true" : "false");
+
     var flashSw = document.getElementById("opt-flash");
     if (flashSw) flashSw.setAttribute("aria-checked", state.flash ? "true" : "false");
 
@@ -354,6 +357,14 @@
   if (fillSw) {
     fillSw.addEventListener("click", function () {
       state.fill = !state.fill;
+      commit(false);
+    });
+  }
+
+  var fitSw = document.getElementById("opt-fit");
+  if (fitSw) {
+    fitSw.addEventListener("click", function () {
+      state.fit = !state.fit;
       commit(false);
     });
   }

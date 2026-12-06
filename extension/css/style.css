@@ -44,36 +44,33 @@ body {
   min-height: 0;
   width: 100%;
   box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-start;
+  display: grid;
+  grid-template-columns: repeat(1, var(--oc-tool-size));
+  grid-auto-rows: max-content;
+  align-content: start;
+  justify-content: start;
   gap: var(--oc-tool-gap);
   padding: var(--oc-toolbar-padding) 4px;
   overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  scroll-behavior: smooth;
 }
 
-@media (min-width: 150px) {
-  #toolbar {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, var(--oc-tool-size));
-    grid-auto-rows: max-content;
-    align-content: start;
-    justify-content: start;
-    column-gap: 8px;
-    row-gap: var(--oc-tool-gap);
-    padding: var(--oc-toolbar-padding) 8px;
-  }
+#toolbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .tool {
   position: relative;
+  flex: none;
   display: grid;
   place-items: center;
-  width: 100%;
-  max-width: var(--oc-tool-size);
-  aspect-ratio: 1 / 1;
+  width: var(--oc-tool-size);
+  height: var(--oc-tool-size);
   margin: 0;
   padding: 0;
   border: 0;
@@ -148,10 +145,8 @@ body {
 }
 
 .tool-icon {
-  width: 66%;
-  height: 66%;
-  max-width: 20px;
-  max-height: 20px;
+  width: var(--oc-icon-size, 20px);
+  height: var(--oc-icon-size, 20px);
   display: block;
   pointer-events: none;
 }
@@ -238,94 +233,37 @@ body {
   filter: brightness(1.14);
 }
 
-/* Settings: Spacing */
-#toolbar[data-spacing="compact"] {
-  gap: 4px;
-  padding: 6px 4px;
-}
-
-#toolbar[data-spacing="standard"] {
-  gap: 7px;
-  padding: 8px 6px;
-}
-
-#toolbar[data-spacing="roomy"] {
-  gap: 11px;
-  padding: 10px 8px;
-}
-
-/* Settings: Alignment */
+/* Settings: Alignment & Fallback Grid Attributes */
 #toolbar[data-align="left"] {
-  align-items: flex-start;
   justify-items: start;
-  justify-content: start;
 }
 
 #toolbar[data-align="center"] {
-  align-items: center;
   justify-items: center;
-  justify-content: center;
 }
 
 #toolbar[data-align="right"] {
-  align-items: flex-end;
   justify-items: end;
-  justify-content: end;
 }
 
-/* Settings: Columns */
 #toolbar[data-columns="1"] {
-  display: flex;
-  flex-direction: column;
+  grid-template-columns: repeat(1, var(--oc-tool-size));
 }
 
 #toolbar[data-columns="2"] {
-  display: grid;
   grid-template-columns: repeat(2, var(--oc-tool-size));
 }
 
 #toolbar[data-columns="3"] {
-  display: grid;
   grid-template-columns: repeat(3, var(--oc-tool-size));
 }
 
 #toolbar[data-columns="4"] {
-  display: grid;
   grid-template-columns: repeat(4, var(--oc-tool-size));
 }
 
 #toolbar[data-columns="auto"] {
-  display: grid;
   grid-template-columns: repeat(auto-fill, var(--oc-tool-size));
-}
-
-/* Settings: Fill the panel */
-#toolbar[data-fill="true"] {
-  display: grid;
-}
-
-#toolbar[data-fill="true"][data-columns="1"] {
-  grid-template-columns: 1fr;
-}
-
-#toolbar[data-fill="true"][data-columns="2"] {
-  grid-template-columns: repeat(2, 1fr);
-}
-
-#toolbar[data-fill="true"][data-columns="3"] {
-  grid-template-columns: repeat(3, 1fr);
-}
-
-#toolbar[data-fill="true"][data-columns="4"] {
-  grid-template-columns: repeat(4, 1fr);
-}
-
-#toolbar[data-fill="true"][data-columns="auto"] {
-  grid-template-columns: repeat(auto-fill, minmax(var(--oc-tool-size), 1fr));
-}
-
-#toolbar[data-fill="true"] .tool {
-  max-width: none;
 }
 
 .oc-tip {

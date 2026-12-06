@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>openClick Curve</title>
+  <link rel="stylesheet" href="css/curve.css">
+</head>
+<body>
+  <div id="app">
+    <!-- Key sink: UXP only fires keydown on inputs, so this field takes focus on any press in the
+         panel and gives the Enter-to-Go shortcut something to listen on (plugin.js initPanel). It must stay a
+         real, focusable input (not hidden, read-only or tabindex -1, UXP refuses focus to those), so the
+         zero-size wrapper clips it away instead: UXP draws its own focus ring otherwise. -->
+    <div style="position:absolute;left:0;top:0;width:0;height:0;overflow:hidden;">
+      <input id="oc-key-sink" type="text" aria-hidden="true" autocomplete="off" spellcheck="false"
+             style="position:absolute;left:0;top:0;width:1px;height:1px;padding:0;margin:0;border:0;outline:none;background:transparent;color:transparent;caret-color:transparent;font-size:1px;">
+    </div>
+    <div class="main-row">
+
+      <!-- Left column: graph toolbar + graph -->
+      <div class="left-col">
+        <!-- Graph toolbar: sits above the graph in its own row (zoom now, more tools later) -->
+        <div id="graph-toolbar" class="graph-toolbar">
+          <!-- Always shown; its dropdown holds Ghost and Numeric Entry, plus every other tool once the bar is too narrow for them -->
+          <div id="graph-tools-menu" class="tool-btn"><svg width="16" height="16" viewBox="0 0 12 12" fill="none"><line x1="1.5" y1="3" x2="10.5" y2="3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><line x1="1.5" y1="6" x2="10.5" y2="6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><line x1="1.5" y1="9" x2="10.5" y2="9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></div>
+          <div id="flip-curve" class="tool-btn" style="display:none"><svg width="16" height="16" viewBox="0 0 12 12" fill="none"><path d="M1 6h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M3.6 3.4 1 6l2.6 2.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.4 3.4 11 6 8.4 8.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+          <div id="invert-curve" class="tool-btn" style="display:none"><svg width="16" height="16" viewBox="0 0 12 12" fill="none"><path d="M2.2 9.8 9.8 2.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M6.2 2.2h3.6v3.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.8 9.8H2.2V6.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+          <!-- Ghost and Numeric Entry: hidden, reached through the menu (kept as icon sources) -->
+          <div id="drag-ghost" class="tool-btn" style="display:none"><svg width="16" height="16" viewBox="0 0 12 12" fill="none"><path d="M1 8.5 C5 8.5 5.5 1.5 10 1.5" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.8" stroke-linecap="round" fill="none"/><path d="M2 10.5 C6.5 10.5 6.5 3.5 11 3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg></div>
+          <div id="numeric-entry" class="tool-btn" style="display:none"><svg width="16" height="16" viewBox="0 0 12 12" fill="none"><line x1="4.4" y1="1.5" x2="3.2" y2="10.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><line x1="8.8" y1="1.5" x2="7.6" y2="10.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><line x1="1.5" y1="4.3" x2="10.5" y2="4.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><line x1="1.3" y1="7.7" x2="10.3" y2="7.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></div>
+          <!-- Preset chip at the left of #pe-center (just after the menu button) and New at its right end: the chip names the preset the graph's curve came from; "edited", Update and Revert show while the curve differs from it (plugin-ui.js _presetEditSync); Update overwrites the preset, Revert eases back to it. New (#pe-new) saves the curve as a new preset -->
+          <div id="pe-center"><div id="preset-edit-chip" style="display:none"><span id="pe-name" class="pe-name"></span><span class="pe-tag">Edited</span><div id="pe-save" class="pe-btn"><svg width="16" height="16" viewBox="0 0 14 14" fill="none" style="display:block;flex-shrink:0;margin-right:5px;"><path d="M11.6 7A4.6 4.6 0 1 1 10.25 3.75" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M10.6 1.3V4.1H7.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Update</span></div><div id="pe-revert" class="pe-btn"><svg width="16" height="16" viewBox="0 0 14 14" fill="none" style="display:block;flex-shrink:0;margin-right:5px;"><path d="M2.4 5H8.3a3.3 3.3 0 010 6.6H5.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 2.4L2.4 5l2.6 2.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Revert</span></div></div><div id="pe-new" class="pe-new" style="display:none"><svg width="16" height="16" viewBox="0 0 14 14" fill="none" style="display:block;flex-shrink:0;margin-right:5px;"><path d="M7 2.5v9M2.5 7h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>New</span></div></div>
+        </div>
+        <div class="graph-section">
+          <div class="graph-canvas-wrap">
+            <svg id="bezier-svg" xmlns="http://www.w3.org/2000/svg">
+              <rect id="sg-bg" x="0" y="0" width="100%" height="100%" fill="#111111"/>
+              <g id="sg-content">
+                <rect id="sg-range-bg" fill="#1c1c1c"/>
+                <rect id="sg-range-outline" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+                <g id="sg-grid" stroke-width="1"></g>
+                <line id="sg-diag" stroke="rgba(255,255,255,0.07)" stroke-width="1" stroke-dasharray="3,4"/>
+                <!-- Peak mode: the bezier itself, greyed and faded behind the velocity bell -->
+                <path id="sg-ghost" fill="none" stroke="#9a9a9a" stroke-opacity="0.18" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0" visibility="hidden"/>
+                <!-- Drag ghost: where the curve was when the drag started, in a faded theme colour until release (plugin.js _showDragGhost) -->
+                <path id="sg-drag-ghost" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" opacity="0" visibility="hidden"/>
+                <line id="sg-tan1" stroke="rgba(255,255,255,0.18)" stroke-width="4"/>
+                <line id="sg-tan2" stroke="rgba(255,255,255,0.18)" stroke-width="4"/>
+                <g id="sg-pts-lines"></g><!-- tangent lines of added points (plugin.js _updatePtsSVG) -->
+                <path id="sg-curve" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+                <circle id="sg-ep0" r="4" fill="#1e1e1e" stroke="#ffffff" stroke-width="2"/>
+                <circle id="sg-ep3" r="4" fill="#1e1e1e" stroke="#ffffff" stroke-width="2"/>
+                <g id="sg-h1">
+                  <circle r="7" fill="rgba(74,158,255,0.12)"/>
+                  <circle r="5" fill="#fff" stroke="#fff" stroke-width="1.5"/>
+                </g>
+                <g id="sg-h2">
+                  <circle r="7" fill="rgba(74,158,255,0.12)"/>
+                  <circle r="5" fill="#fff" stroke="#fff" stroke-width="1.5"/>
+                </g>
+                <g id="sg-pts"></g><!-- handles and anchors of added points -->
+                <g id="sg-peak" opacity="0" visibility="hidden">
+                  <circle r="7" fill="rgba(74,158,255,0.12)"/>
+                  <circle r="5" fill="#fff" stroke="#fff" stroke-width="1.5"/>
+                </g>
+              </g>
+            </svg>
+            <!-- Tool column down the graph area's left side: A-curve, Bounce, Add Point (folded into the graph menu when the area is too short, _tbLayout) -->
+            <div id="graph-side-tools">
+              <div id="peak-mode" class="tool-btn"><svg width="16" height="16" viewBox="0 0 12 12" fill="none"><path d="M1 10.5 C4 10.5 4.6 1.5 6 1.5 C7.4 1.5 8 10.5 11 10.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></div>
+              <div id="bounce-mode" class="tool-btn"><svg width="16" height="16" viewBox="0 0 12 12" fill="none"><path d="M1 1.5 C2.2 1.5 3 10.5 3.6 10.5 C4.3 5.6 6.2 5.6 6.9 10.5 C7.5 7.9 8.8 7.9 9.4 10.5 C9.8 9.2 10.6 9.2 11 10.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></div>
+              <div id="add-point" class="tool-btn"><svg width="16" height="16" viewBox="0 0 12 12" fill="none"><path d="M1 11 C6.5 11 5.5 1 11 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/><line x1="2.9" y1="0.8" x2="2.9" y2="5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><line x1="0.8" y1="2.9" x2="5" y2="2.9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></div>
+            </div>
+            <!-- Zoom: pinned to the graph area's bottom-left corner above Full Screen, opens a vertical slider above it (_showZoomSlider) -->
+            <div id="zoom-btn" class="tool-btn"><svg width="16" height="16" viewBox="0 0 12 12" fill="none"><circle cx="5" cy="5" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/><line x1="7.6" y1="7.6" x2="10.5" y2="10.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></div>
+            <!-- Full Screen: the graph area's bottom-left corner, under Zoom (_setGraphFull) -->
+            <div id="graph-full" class="tool-btn"><svg class="ic-expand" width="16" height="16" viewBox="0 0 12 12" fill="none"><path d="M1.5 4.5V1.5h3M7.5 1.5h3v3M10.5 7.5v3h-3M4.5 10.5h-3v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="ic-collapse" style="display:none" width="16" height="16" viewBox="0 0 12 12" fill="none"><path d="M4.5 1.5v3h-3M7.5 1.5v3h3M10.5 7.5h-3v3M1.5 7.5h3v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+          </div>
+        </div>
+        <!-- Bounce mode settings (plugin.js _bnInit builds the contents; shown inline while the mode is on) -->
+        <div id="bounce-panel" style="display:none"></div>
+      </div>
+
+      <!-- Resize handle -->
+      <div id="resize-handle" class="resize-handle"></div>
+
+      <!-- Right column: presets -->
+      <div id="right-col" class="right-col">
+        <!-- Preset toolbar: same row as #graph-toolbar. The menu button (and New Preset while the graph is off) at the left; List/Grid (shows the view it switches to), Graph, Timeline and Settings at the right -->
+        <div id="preset-toolbar" class="graph-toolbar">
+          <div id="preset-tools-menu" class="tool-btn"><svg width="16" height="16" viewBox="0 0 12 12" fill="none"><line x1="1.5" y1="3" x2="10.5" y2="3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><line x1="1.5" y1="6" x2="10.5" y2="6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><line x1="1.5" y1="9" x2="10.5" y2="9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></div>
+          <div id="preset-new" class="tool-btn"><svg width="16" height="16" viewBox="0 0 12 12" fill="none"><line x1="6" y1="1.5" x2="6" y2="10.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><line x1="1.5" y1="6" x2="10.5" y2="6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></div>
+          <!-- Preset search (2026-11-23): fills the bar's free space between the menu
+               button and the right-hand tools; filters the tiles by name as it is typed -->
+          <div id="preset-search" class="preset-search">
+            <div class="ps-inner">
+              <svg class="ps-icon" width="14" height="14" viewBox="0 0 14 14" fill="none"><circle cx="6" cy="6" r="4.2" fill="none" stroke="#8c8c8c" stroke-width="1.6"/><line x1="9.2" y1="9.2" x2="12.6" y2="12.6" stroke="#8c8c8c" stroke-width="1.6" stroke-linecap="round"/></svg>
+              <span id="preset-search-tags" class="ps-tags" style="display:none"></span>
+              <input id="preset-search-input" class="ps-input" type="text" placeholder="Search presets" spellcheck="false" autocomplete="off">
+              <span id="preset-search-count" class="ps-count" style="display:none"></span>
+              <div id="preset-search-clear" class="ps-clear" style="display:none"><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><line x1="3" y1="3" x2="9" y2="9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><line x1="9" y1="3" x2="3" y2="9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></div>
+              <div id="preset-search-filter" class="ps-filter"><svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M2 2.5h10L8.2 7.1v4.2L5.8 12.5V7.1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></div>
+            </div>
+          </div>
+          <div id="preset-layout" class="tool-btn"><svg class="ic-grid" width="16" height="16" viewBox="0 0 12 12" fill="none"><rect x="1" y="1" width="3.6" height="3.6" rx="0.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="7.4" y="1" width="3.6" height="3.6" rx="0.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="1" y="7.4" width="3.6" height="3.6" rx="0.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="7.4" y="7.4" width="3.6" height="3.6" rx="0.6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><svg class="ic-list" style="display:none" width="16" height="16" viewBox="0 0 12 12" fill="none"><circle cx="1.8" cy="3" r="1" fill="currentColor"/><line x1="4.5" y1="3" x2="10.8" y2="3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="1.8" cy="6" r="1" fill="currentColor"/><line x1="4.5" y1="6" x2="10.8" y2="6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="1.8" cy="9" r="1" fill="currentColor"/><line x1="4.5" y1="9" x2="10.8" y2="9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></div>
+          <div id="toggle-graph" class="tool-btn"><svg width="16" height="16" viewBox="0 0 12 12" fill="none"><path d="M1.5 10.5 C4.5 10.5 7.5 1.5 10.5 1.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="1.5" cy="10.5" r="1.3" fill="currentColor"/><circle cx="10.5" cy="1.5" r="1.3" fill="currentColor"/></svg></div>
+          <div id="toggle-timeline" class="tool-btn"><svg width="16" height="16" viewBox="0 0 12 12" fill="none"><line x1="0.8" y1="6" x2="11.2" y2="6" stroke="currentColor" stroke-width="1.4"/><polygon points="3.6,3.6 6,6 3.6,8.4 1.2,6" fill="currentColor"/><polygon points="8.4,3.6 10.8,6 8.4,8.4 6,6" fill="currentColor"/></svg></div>
+        </div>
+        <div class="controls-panel">
+          <div id="all-presets-list"></div>
+          <div id="preset-search-empty" class="ps-empty" style="display:none"></div>
+          <!-- Fades along the top and bottom edges while the list can scroll further that way
+               (_presetUpdateFade), the same bands as the timeline's #tl-fade -->
+          <div id="preset-fade-top" class="tl-fade tl-fade-top"><div style="background:rgba(17,17,17,0.86)"></div><div style="background:rgba(17,17,17,0.72)"></div><div style="background:rgba(17,17,17,0.58)"></div><div style="background:rgba(17,17,17,0.45)"></div><div style="background:rgba(17,17,17,0.32)"></div><div style="background:rgba(17,17,17,0.21)"></div><div style="background:rgba(17,17,17,0.12)"></div><div style="background:rgba(17,17,17,0.05)"></div></div>
+          <div id="preset-fade" class="tl-fade"><div style="background:rgba(17,17,17,0.05)"></div><div style="background:rgba(17,17,17,0.12)"></div><div style="background:rgba(17,17,17,0.21)"></div><div style="background:rgba(17,17,17,0.32)"></div><div style="background:rgba(17,17,17,0.45)"></div><div style="background:rgba(17,17,17,0.58)"></div><div style="background:rgba(17,17,17,0.72)"></div><div style="background:rgba(17,17,17,0.86)"></div></div>
+        </div>
+      </div>
+
+    </div>
+    <!-- Timeline row: the property rows sit at the right (their own width, dragged at #tl-prop-handle,
+         independent of the preset column above) and each row's lane runs leftwards across the strip at
+         the row's 32px height, so a lane reads as part of its property button (_tlRender). Right-clicking
+         the lanes opens the clip/keyframe zoom toggle and Open Settings. With the timeline off (Settings)
+         only the rows remain and take the full width. What's under the pointer shows in the status strip.
+         #tl-resize above it drags the area's height (double-press = fit the rows again); lanes and rows
+         then scroll together inside #tl-scroll, so a clip with more properties never pushes the graph
+         and presets around. -->
+    <div id="tl-resize" class="tl-resize-handle"></div>
+    <div id="oc-timeline" class="oc-timeline">
+      <div id="tl-scroll" class="tl-scroll">
+        <div class="tl-scroll-inner">
+          <div class="tl-canvas-wrap">
+            <svg id="tl-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+            <div id="tl-empty" class="tl-empty"></div>
+          </div>
+          <div id="tl-prop-handle" class="resize-handle"></div>
+          <div id="prop-btns" class="prop-btns"></div>
+        </div>
+      </div>
+      <!-- Fades along the top and bottom edges while there is more to scroll to that way
+           (_tlUpdateFade). Stacked translucent bands rather than a gradient, which UXP can't be
+           relied on to draw. -->
+      <div id="tl-fade-top" class="tl-fade tl-fade-top"><div style="background:rgba(17,17,17,0.86)"></div><div style="background:rgba(17,17,17,0.72)"></div><div style="background:rgba(17,17,17,0.58)"></div><div style="background:rgba(17,17,17,0.45)"></div><div style="background:rgba(17,17,17,0.32)"></div><div style="background:rgba(17,17,17,0.21)"></div><div style="background:rgba(17,17,17,0.12)"></div><div style="background:rgba(17,17,17,0.05)"></div></div>
+      <div id="tl-fade" class="tl-fade"><div style="background:rgba(17,17,17,0.05)"></div><div style="background:rgba(17,17,17,0.12)"></div><div style="background:rgba(17,17,17,0.21)"></div><div style="background:rgba(17,17,17,0.32)"></div><div style="background:rgba(17,17,17,0.45)"></div><div style="background:rgba(17,17,17,0.58)"></div><div style="background:rgba(17,17,17,0.72)"></div><div style="background:rgba(17,17,17,0.86)"></div></div>
+    </div>
+    <!-- Bottom row: status strip + Go (with its floating Undo), the very bottom of the panel under the
+         mini timeline, in both layouts (graph on or off). Go is kept as wide as the property column
+         (_tlSetGoWidth), so it sits under the rows and the strip runs under the lanes. -->
+    <div id="oc-bottom-row" class="oc-bottom-row">
+      <div id="status-strip" class="status-strip status-idle">
+        <span class="status-dot"><svg width="10" height="10" viewBox="-1 -1 10 10" fill="none"><polygon class="mk-diamond" points="4,0.9 7.1,4 4,7.1 0.9,4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path class="mk-tick" d="M0.7 4.4 L3.1 6.8 L7.4 1.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" opacity="0" visibility="hidden"/></svg></span>
+        <span id="status-clip" class="status-clip" style="display:none"></span>
+        <span id="status-text" class="status-text">Select a clip</span>
+      </div>
+      <div id="mode-switch" class="mode-switch" role="group" aria-label="Apply mode">
+        <button type="button" id="mode-bake-btn" class="mode-btn is-active" data-mode="bake" title="Bake keyframes along the curve">Bake</button>
+        <button type="button" id="mode-handles-btn" class="mode-btn" data-mode="handles" title="Shape Bezier handles without adding extra keyframes (1D properties)">Handles</button>
+      </div>
+      <!-- Continues the lanes/rows drag handle down between the strip and Go (not draggable itself) -->
+      <div class="bottom-divider"></div>
+      <div class="go-row">
+        <div id="go-btn" class="btn btn-primary btn-disabled">
+          <svg id="go-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <path d="M13 2L4.5 13.5H12L11 22L19.5 10.5H12L13 2Z" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <!-- No margin-left here: .btn's gap:6px applies in CEP (Chromium). The UXP copy needs the margin because UXP ignores gap. -->
+          <span id="go-label" style="font-size:14px;font-weight:600;">Go</span>
+          <span id="go-spinner" class="spinner" style="display:none"></span>
+        </div>
+        <div id="undo-btn" class="btn btn-undo btn-dim" title="Undo last bake">
+          <!-- Same icon as the row undo buttons (.prop-undo) -->
+          <svg width="16" height="16" viewBox="0 0 14 14" fill="none">
+            <path d="M2.4 5H8.3a3.3 3.3 0 010 6.6H5.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M5 2.4L2.4 5l2.6 2.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    window.onerror = function(msg, src, line, col, err) {
+      console.error('[OC-CEP] Uncaught error:', msg, 'at', src + ':' + line, err);
+    };
+    window.onunhandledrejection = function(e) {
+      console.error('[OC-CEP] Unhandled rejection:', e.reason);
+    };
+  </script>
+  <script src="js/curve/CSInterface.js"></script>
+  <script src="js/curve/pointer-shim.js"></script>
+  <script src="js/curve/plugin-ui.js"></script>
+  <script src="js/curve/cep-bridge.js"></script>
+</body>
+</html>

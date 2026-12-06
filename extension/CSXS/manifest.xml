@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.openclick2" ExtensionBundleVersion="1.0.9" ExtensionBundleName="openClick">
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.openclick2" ExtensionBundleVersion="1.0.10" ExtensionBundleName="openClick">
   <ExtensionList>
-    <Extension Id="com.openclick2.panel" Version="1.0.9"/>
-    <Extension Id="com.openclick2.settings" Version="1.0.9"/>
+    <Extension Id="com.openclick2.panel" Version="1.0.10"/>
+    <Extension Id="com.openclick2.settings" Version="1.0.10"/>
+    <Extension Id="com.openclick2.curve" Version="1.0.10"/>
   </ExtensionList>
   <ExecutionEnvironment>
     <HostList>
@@ -83,6 +84,45 @@
             <MaxSize>
               <Width>720</Width>
               <Height>1100</Height>
+            </MaxSize>
+          </Geometry>
+          <Icons>
+            <Icon Type="Normal">./assets/icon-23.png</Icon>
+            <Icon Type="RollOver">./assets/icon-23.png</Icon>
+            <Icon Type="DarkNormal">./assets/icon-23.png</Icon>
+            <Icon Type="DarkRollOver">./assets/icon-23.png</Icon>
+          </Icons>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+    <Extension Id="com.openclick2.curve">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./curve.html</MainPath>
+          <ScriptPath>./jsx/curve-host.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>true</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>openClick Curve</Menu>
+          <Geometry>
+            <Size>
+              <Width>520</Width>
+              <Height>440</Height>
+            </Size>
+            <MinSize>
+              <Width>380</Width>
+              <Height>360</Height>
+            </MinSize>
+            <MaxSize>
+              <Width>2400</Width>
+              <Height>1600</Height>
             </MaxSize>
           </Geometry>
           <Icons>

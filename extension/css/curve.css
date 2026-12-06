@@ -1,0 +1,1483 @@
+/* ─── Reset & base ─────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:         #1c1c1c;
+  --surface:    #252525;
+  --surface2:   #2e2e2e;
+  --border:     rgba(255,255,255,0.07);
+  --border2:    rgba(255,255,255,0.12);
+  --text:       #e4e4e4;
+  --text-dim:   #888;
+  --text-faint: #555;
+  --accent:           #4a9eff;
+  --accent-dim:       rgba(74,158,255,0.22);
+  --oc-active-color:  #ffffff;
+  --oc-active-bg:     rgba(255,255,255,0.15);
+  --oc-active-bg2:    rgba(255,255,255,0.28);
+  --oc-edited-bg:     rgba(255,255,255,0.07);
+  --oc-edited-bg2:    rgba(255,255,255,0.16);
+  --oc-name-color:    #ffffff; /* the chip's preset name: the theme colour lifted towards white (_applyCurveColor) */
+  --green:      #4ce890;
+  --green-dim:  rgba(61,220,132,0.22);
+  --amber:      #f0a030;
+  --amber-dim:  rgba(240,160,48,0.15);
+  --red:        #ff9090;
+  --red-dim:    rgba(255,144,144,0.15);
+  --radius:     6px;
+  --radius-sm:  4px;
+  --font:       "Adobe Clean", system-ui, -apple-system, sans-serif;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.45;
+  overflow: hidden;
+  /* No drag-to-select anywhere in the panel; text fields opt back in below */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ─── Scrollbars ─────────────────────────────────────────────── */
+/* CEP is Chromium, which would otherwise draw the stock light Windows
+   scrollbar. Slim dark thumb, no track, matching the UXP edition. */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.28); background-clip: padding-box; }
+::-webkit-scrollbar-corner { background: transparent; }
+/* Settings draws its own, wider scrollbar over the scroller (_sbSync) */
+.oc-sb-hidden::-webkit-scrollbar { width: 0; height: 0; }
+/* The preset list's matches the Settings one: a 14px strip with a 10px round
+   thumb (2px clear top and bottom too), 0.18 at rest, 0.3 hovered, 0.42 held */
+#all-presets-list::-webkit-scrollbar { width: 14px; }
+#all-presets-list::-webkit-scrollbar-thumb { min-height: 28px; border-radius: 7px; border: 2px solid transparent; background: rgba(255,255,255,0.18); background-clip: padding-box; }
+#all-presets-list::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.3); background-clip: padding-box; }
+#all-presets-list::-webkit-scrollbar-thumb:active { background: rgba(255,255,255,0.42); background-clip: padding-box; }
+
+/* ─── App shell ─────────────────────────────────────────────── */
+input, textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.main-row {
+  display: flex;
+  flex-direction: row;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ─── Left column (graph toolbar + graph) ───────────────────── */
+.left-col {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ─── Resize handle ──────────────────────────────────────────── */
+.resize-handle {
+  width: 4px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  background: #080808; /* a step darker than the graph / timeline ground (#111), same on both handles */
+  transition: background 0.15s;
+  position: relative;
+}
+
+.resize-handle::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -6px;
+  right: -6px;
+  cursor: col-resize;
+}
+
+.resize-handle:hover {
+  background: var(--border2);
+}
+
+/* ─── Right column (controls + go) ──────────────────────────── */
+.right-col {
+  display: flex;
+  flex-direction: column;
+  width: 180px;       /* only until _sidebarSavedW measures the row: half of it by default */
+  min-width: 120px;   /* max is set by the drag: panel width minus 100px for the graph column */
+  flex-shrink: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ─── Controls panel ─────────────────────────────────────────── */
+.controls-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  position: relative; /* anchors the preset list's edge fades */
+}
+
+#all-presets-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  contain: layout style;
+  background: #111111; /* the same ground as the graph and the timeline */
+}
+
+
+/* ─── Select dropdown ───────────────────────────────────────── */
+/* ─── Graph section ─────────────────────────────────────────── */
+.graph-section {
+  display: flex;
+  align-items: stretch;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.graph-canvas-wrap {
+  flex: 1;
+  overflow: hidden;
+  background: #151515;
+  min-height: 0;
+  padding: 0;
+  position: relative;
+}
+
+/* Mode tools (A-curve, Bounce, Add Point) down the graph area's left side,
+   in line with the graph bar's menu button: the bar's 5px left padding, and
+   its 5px bottom padding as the gap above the first one, so the column reads
+   as a continuation of the menu button. Flex gap is ignored by UXP, so the
+   buttons space themselves with a margin */
+#graph-side-tools {
+  position: absolute;
+  left: 5px;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  z-index: 2;
+}
+#graph-side-tools .tool-btn {
+  margin-left: 0;
+  margin-bottom: 5px;
+}
+
+/* The zoom button sits in the graph area's bottom-left corner, the same 5px
+   in from the left and bottom as the bar's buttons (its slider opens above it) */
+#zoom-btn {
+  position: absolute;
+  left: 5px;
+  bottom: 36px; /* above Full Screen: its 26px + 5px gap + 5px */
+  margin-left: 0;
+  z-index: 2;
+}
+/* Full Screen sits in the graph area's bottom-left corner, under Zoom */
+#graph-full {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  margin-left: 0;
+  z-index: 2;
+}
+
+.graph-coords {
+  position: absolute;
+  top: 28px;
+  left: 28px;
+  font-family: var(--font);
+  font-size: 11px;
+  color: var(--text-faint);
+  pointer-events: none;
+  line-height: 1.6;
+}
+
+/* ─── Mini timeline ─────────────────────────────────────────── */
+/* The timeline row: #tl-scroll holding the keyframe lanes (plugin.js
+   _tlRender), a column-resize handle and the property rows at the right. Each lane is one row tall (32px) so the lanes line up with the rows
+   beside them. Height: the rows' own but never under _TL_DEF_H (four rows,
+   set inline as a min-height) until #tl-resize has been dragged, then the saved
+   height (inline) and the lanes + rows scroll together inside #tl-scroll. */
+.oc-timeline {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  flex-shrink: 0;
+  min-width: 0;
+  min-height: 32px;
+  overflow: hidden;
+  background: #111111;
+  position: relative; /* anchors the bottom fade */
+}
+
+/* Fades at the bottom / top of the lanes + rows while they can scroll further
+   that way. Eight bands of the strip's ground colour at rising opacity towards
+   the edge (inline in the HTML). Opacity is set inline by _tlUpdateFade; the
+   right edge stops at the scrollbar. The preset list uses the same classes for
+   its own pair (#preset-fade, #preset-fade-top, _presetUpdateFade). */
+.tl-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 24px;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+  /* Above the scroller whatever order UXP paints in: #all-presets-list is its own
+     layer (contain), and in the CCX its fades vanished after the first scroll,
+     most likely under the fresh element _refreshScroller swaps in (2026-09-17). Also lifts the timeline's
+     fades over #tl-svg (z-index 1 in UXP), as CEP already draws them. */
+  z-index: 2;
+}
+
+.tl-fade-top {
+  bottom: auto;
+  top: 0;
+}
+
+.tl-fade > div {
+  flex: 1;
+}
+
+/* Drag handle above the timeline row: sets the area's height (up = taller),
+   same dark strip as the column handles */
+.tl-resize-handle {
+  height: 4px;
+  flex-shrink: 0;
+  cursor: row-resize;
+  background: #080808;
+  transition: background 0.15s;
+  position: relative;
+}
+
+.tl-resize-handle::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -6px;
+  bottom: -6px;
+  cursor: row-resize;
+}
+
+.tl-resize-handle:hover {
+  background: var(--border2);
+}
+
+/* Scroll container for lanes + rows. The inner flex row sizes to its content
+   (min-height set inline to the box when a height is fixed), so the column
+   handle spans the whole scrolled height, not just the visible part. */
+.tl-scroll {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.tl-scroll-inner {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.tl-canvas-wrap {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+#tl-svg { display: block; }
+
+.tl-empty {
+  position: absolute;
+  left: 0; right: 0; top: 0; bottom: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font);
+  font-size: 11px;
+  color: var(--text-faint);
+  pointer-events: none;
+}
+
+/* Row lit up because its lane in the timeline is hovered (same look as :hover) */
+.prop-btn.tl-hover                { background-color: rgba(255,255,255,0.10); background-image: linear-gradient(to right, rgba(255,255,255,0.07), rgba(255,255,255,0)); color: #ffffff; }
+.prop-btn.active.tl-hover         { background-color: rgba(74,158,255,0.26);  color: #8fd0ff; }
+.prop-btn.active.pending.tl-hover { background-color: rgba(240,160,48,0.22);  color: #f7b95a; }
+.prop-btn.baked.tl-hover          { background-color: rgba(61,220,132,0.25);  color: #6cf0a6; }
+
+/* ─── Graph toolbar ─────────────────────────────────────────── */
+/* Its own row above the graph (never overlaps the canvas). Tools go left;
+   .graph-tools-right pushes its children to the right end. Flex `gap` is
+   ignored by UXP, so buttons space themselves with margin-left. */
+.graph-toolbar {
+  display: flex;
+  align-items: center;
+  height: 36px;      /* 26px buttons + 5px above and below */
+  padding: 0 5px;
+  flex-shrink: 0;
+  min-width: 0;
+  overflow: hidden;
+  background: #111111; /* same as the graph's outside area (#sg-bg), no separator so it reads as one surface */
+}
+
+.graph-tools-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 1;
+  min-width: 0;
+}
+
+/* Square tool button, same look as the row pin/undo buttons */
+.tool-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  margin-left: 5px;
+  border-radius: 3px;
+  background-color: rgba(255,255,255,0.08);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.06), rgba(255,255,255,0));
+  color: #d4d4d4;
+  /* no resting opacity: UXP ignores it, so with one the CEP build looks dimmer than the CCX */
+  cursor: pointer;
+  user-select: none;
+  box-sizing: border-box;
+  transition: background 0.12s, color 0.12s;
+}
+
+/* Icons sit dead centre in their buttons. As inline elements the SVGs sat on
+   the text baseline, which in UXP pushed them down and right of centre. */
+.tool-btn svg,
+.prop-pin svg,
+.prop-undo svg,
+.prop-curve svg,
+.prop-replace svg,
+.prop-bake svg,
+.btn svg {
+  display: block;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0;
+}
+
+/* The menu button, always first on the left, sits flush with the toolbar padding */
+#graph-tools-menu {
+  margin-left: 0;
+}
+
+/* Preset toolbar: its tools sit at the right end, like the graph bar's zoom/settings group */
+#preset-toolbar {
+  justify-content: flex-end;
+}
+/* The menu button (and New Preset while the graph is off) sit at the left of
+   the preset bar; List/Grid, the Graph/Timeline toggles and Settings at the
+   right. Collapsed, only the menu button is left of the gap */
+#preset-tools-menu {
+  margin-left: 0;
+}
+#preset-layout {
+  margin-left: 5px; /* the search box before it fills the free space (it used to be auto) */
+}
+
+/* Preset search (2026-11-23): fills the preset bar between the menu button and
+   the right-hand tools. The outline is an outer box filled with the outline
+   colour round a 1px inset inner box (UXP draws borders soft); while a search
+   is on plugin.js writes the outer box's colour (the theme colour), the icon's
+   stroke and the count inline (_presetSearchSync). */
+.preset-search {
+  display: flex;
+  flex: 1 1 0px; /* its width is the bar's free space, never its contents' (the count hides below _PS_COUNT_MIN) */
+  min-width: 0;
+  height: 26px;
+  margin-left: 5px;
+  padding: 1px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  background-color: #2e2e2e;
+  cursor: text;
+}
+.ps-inner {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 3px 0 8px;
+  box-sizing: border-box;
+  border-radius: 5px;
+  background-color: #161616;
+  overflow: hidden;
+}
+.ps-icon {
+  flex-shrink: 0;
+  margin-right: 6px;
+}
+.ps-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 22px;
+  min-height: 0;
+  line-height: 22px;
+  -webkit-appearance: none;
+  appearance: none;
+  /* painted the inner box's colour, its own stroke too (see .oc-field-input) */
+  background: #161616;
+  background-color: #161616;
+  border-top: 1px solid #161616;
+  border-left: 1px solid #161616;
+  border-right: 1px solid #161616;
+  border-bottom: 1px solid #161616;
+  border-radius: 0;
+  box-shadow: none;
+  box-sizing: border-box;
+  color: var(--text);
+  font-family: "Segoe UI", system-ui, -apple-system, "Adobe Clean", sans-serif;
+  font-size: 13px;
+  padding: 0;
+  margin: 0;
+  outline: none;
+}
+.ps-count {
+  flex-shrink: 0;
+  margin-left: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  user-select: none;
+}
+.ps-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin-left: 4px;
+  border-radius: 4px;
+  color: #bdbdbd;
+  cursor: pointer;
+}
+.ps-clear:hover {
+  background-color: rgba(255,255,255,0.12);
+  color: #ffffff;
+}
+/* Colour tags (2026-11-23): the chosen colours' dots before the search text
+   while the funnel filters on them, and the funnel button at the box's right */
+.ps-tags {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-right: 5px;
+}
+.ps-filter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 20px;
+  margin-left: 3px;
+  border-radius: 4px;
+  color: #bdbdbd;
+  cursor: pointer;
+}
+.ps-filter:hover {
+  background-color: rgba(255,255,255,0.12);
+  color: #ffffff;
+}
+/* "No presets match": over the empty list while a search finds nothing */
+.ps-empty {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 18px;
+  padding: 0 12px;
+  text-align: center;
+  font-size: 13px;
+  color: #8c8c8c;
+  pointer-events: none;
+}
+
+.tool-btn:hover {
+  background-color: rgba(255,255,255,0.16);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.09), rgba(255,255,255,0));
+  color: #ffffff;
+  opacity: 1;
+}
+
+.tool-btn:active {
+  background-color: rgba(255,255,255,0.26);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.09), rgba(255,255,255,0));
+  color: #ffffff;
+  opacity: 1;
+}
+
+
+#bezier-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: crosshair;
+  touch-action: none;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+/* ─── Preset buttons ────────────────────────────────────────── */
+/* Separate tiles (2026-11-23): each tile is its own filled box with rounded
+   corners, with the list's ground between them (the gap is set inline by
+   _applyPresetLayout). No divider line any more. */
+.preset-btn {
+  width: 100%;
+  padding: 8px 8px;
+  border: none;
+  border-radius: 6px;
+  -webkit-appearance: none;
+  appearance: none;
+  color: #d4d4d4;
+  font-family: var(--font);
+  font-size: 14px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  transition: color 0.12s, background 0.12s;
+}
+
+/* Thumbnails stay full-strength in both editions (UXP never applied the old
+   0.5 opacity, so the CEP build was the odd one out) */
+.preset-thumb {
+  flex-shrink: 0;
+  display: block;
+  margin-right: 8px;
+}
+
+
+/* Each state's fill gets a white overlay that fades out to the right, so the
+   left of a tile is a little brighter than its colour. background-color is set
+   separately so a host that drops the gradient still shows the plain fill. */
+.preset-btn {
+  background-color: #1c1c1c;
+  background-image: linear-gradient(to right, rgba(255,255,255,0.045), rgba(255,255,255,0));
+}
+
+.preset-btn:hover {
+  background-color: var(--surface2);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.07), rgba(255,255,255,0));
+  color: var(--text);
+}
+
+.preset-btn[data-active="true"],
+.preset-btn.active {
+  color: var(--oc-active-color);
+  background-color: var(--oc-active-bg);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.07), rgba(255,255,255,0));
+}
+.preset-btn[data-active="true"]:hover,
+.preset-btn.active:hover {
+  background-color: var(--oc-active-bg2);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.09), rgba(255,255,255,0));
+  color: var(--oc-active-color);
+}
+
+/* Edited preset (2.1.0): the tile the graph's curve came from, once the curve
+   no longer matches it. A softer fill than .active and a theme-coloured dot in
+   the top-right corner (plugin-ui.js _presetEditSync moves the one dot there). */
+.preset-btn {
+  position: relative;
+}
+.preset-btn.edited {
+  color: var(--oc-active-color);
+  background-color: var(--oc-edited-bg);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.06), rgba(255,255,255,0));
+}
+.preset-btn.edited:hover {
+  background-color: var(--oc-edited-bg2);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.08), rgba(255,255,255,0));
+  color: var(--oc-active-color);
+}
+
+/* Graph bar chip for the edited preset: name, "edited", Update, Revert. Shown
+   with inline display; its max-width is set inline by the bar's layout */
+/* #pe-center spans the graph bar from just after the menu button (5px padding
+   + 26px button + 5px gap) to the bar's 5px right padding: the chip sits at its
+   left, New at its right end (margin-left: auto) */
+#graph-toolbar {
+  position: relative;
+}
+#pe-center {
+  position: absolute;
+  left: 36px;
+  right: 5px;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+#preset-edit-chip {
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 26px; /* the bar's buttons' height, pinned every way so the text can't size it */
+  min-height: 26px;
+  max-height: 26px;
+  box-sizing: border-box;
+  align-self: center;
+  padding-left: 9px;
+  border-radius: 3px;
+  background-color: var(--oc-edited-bg);
+  font-family: var(--font);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.pe-name {
+  line-height: 26px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--oc-name-color);
+  font-weight: 600;
+}
+/* Save / Revert in the chip: tinted with the theme colour like the chip
+   itself, not the plain white tool button look; icon and label (its icon is
+   placed inline in the markup). A class on the buttons, not a descendant
+   rule: UXP applies descendant + :hover rules unreliably */
+.pe-btn {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 9px 0 6px;
+  margin-left: 5px;
+  border-radius: 3px;
+  box-sizing: border-box;
+  background-color: var(--oc-edited-bg);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.06), rgba(255,255,255,0));
+  color: var(--oc-name-color); /* the preset name's colour */
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 600; /* like the preset name */
+  line-height: 26px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.pe-btn:hover {
+  background-color: var(--oc-edited-bg2);
+  color: var(--oc-name-color);
+}
+.pe-btn:active {
+  background-color: var(--oc-active-bg2);
+  color: var(--oc-name-color);
+}
+/* New at the bar's right end, apart from the chip: the plain tool button look
+   with a label (shown with inline display; _peSetLabels makes it an icon square) */
+.pe-new {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 9px 0 6px;
+  margin-left: auto;
+  border-radius: 3px;
+  box-sizing: border-box;
+  background-color: rgba(255,255,255,0.08);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.06), rgba(255,255,255,0));
+  color: #d4d4d4;
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 26px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.pe-new:hover {
+  background-color: rgba(255,255,255,0.16);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.09), rgba(255,255,255,0));
+  color: #ffffff;
+}
+.pe-new:active {
+  background-color: rgba(255,255,255,0.26);
+  color: #ffffff;
+}
+.pe-tag {
+  line-height: 26px;
+  flex-shrink: 0;
+  margin-left: 5px;
+  margin-right: 3px;
+  color: var(--text-dim);
+}
+
+.preset-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preset-delete {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  font-size: 14px;
+  cursor: pointer;
+  margin-left: auto;
+  color: var(--text-dim);
+  transition: opacity 0.1s, color 0.1s;
+}
+
+.preset-btn:hover .preset-delete {
+  opacity: 1;
+}
+
+.preset-delete:hover {
+  color: var(--red);
+  opacity: 1;
+}
+
+/* Text fields built by _mkTextField (numeric entry, paste, theme hex). The
+   frame is the wrapper and the input is bare, like the rename field below:
+   UXP paints its own frame, background and font inside a styled <input>, and
+   inline background/font-family on the input were ignored there, so these
+   rules live here with explicit values. */
+.oc-field {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: #111111;
+  border: 1px solid rgba(255,255,255,0.12);
+}
+.oc-field-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 20px;
+  min-height: 0;
+  line-height: 20px;
+  background: transparent;
+  background-color: transparent;
+  border-top: none;
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 13px;
+  padding: 0;
+  margin: 0;
+  outline: none;
+}
+.oc-field-input.mono {
+  font-family: Consolas, Menlo, monospace;
+}
+.oc-field-input.small {
+  font-size: 12px;
+}
+.oc-field.paste { background: #1c1c1c; }
+.oc-field.hex   { background: #252525; }
+
+.preset-dragging {
+  opacity: 0.4;
+}
+
+.preset-drop-line {
+  height: 0;
+  border-top: 2px solid var(--accent);
+  margin: 0;
+  pointer-events: none;
+}
+
+.new-preset-btn {
+  color: #a8a8a8;
+}
+
+/* ─── Property buttons ──────────────────────────────────────── */
+/* Sheen: rows and buttons are a little brighter at the left, fading right into
+   their colour (a white background-image over the state's background-color).
+   State rules set only background-color, never the background shorthand, which
+   would drop the gradient; plugin.js tints buttons with style.backgroundColor
+   for the same reason. The lanes get theirs in _tlBuild. */
+/* Property rows, at the right end of the timeline row. Width is inline
+   (_tlApplyPropsWidth: the saved value, or the full row with the timeline off). */
+.prop-btns {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 180px;       /* only until _tlSavedPropsWidth measures the row: 40% of it by default */
+  min-width: 100px;   /* max is set by the drag: panel width minus 100px for the lanes */
+}
+
+.prop-btn {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 32px;
+  padding: 0 4px 0 8px; /* 4px right: the pin sits close to the edge */
+  box-sizing: border-box;
+  background-color: rgba(255,255,255,0.05);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.045), rgba(255,255,255,0));
+  border: none;
+  border-bottom: 1px solid rgba(0,0,0,0.4);
+  border-radius: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  color: #d4d4d4;
+  font-family: var(--font);
+  font-size: 14px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: color 0.12s, background 0.12s;
+}
+
+/* Diamond marker at the start of each property row; inherits the row colour */
+.prop-diamond {
+  display: flex;
+  align-items: center;
+  /* 10px box for an 8px marker: 1px of slack each side so a stroke that
+     reaches the edge (the tick) isn't clipped, which UXP does at the viewBox */
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  margin-left: -1px;
+  margin-right: 6px;
+}
+
+.prop-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Tooltips: positioned by _showTooltip(), always clamped inside the panel */
+.oc-tooltip {
+  position: fixed;
+  z-index: 10000;
+  background: #2a2a2a;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.3;
+  padding: 5px 9px;
+  border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 3px;
+  white-space: normal;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* Pin: jumps the playhead to the property's keyframes. Inherits the row colour. */
+/* Pin (jump) button. Its state lives on the pin itself (pin-ready, pin-active,
+   pin-pending, pin-baked, set in renderUI's sync pass) and hover/press are
+   mirrored as .hover / .pressed by _addPressState. UXP doesn't restyle a child
+   when only its parent's class changes and applies descendant + :hover rules
+   unreliably, so rules like ".prop-btn.baked .prop-pin:hover" left pins stale. */
+.prop-pin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  margin-left: 6px;
+  border-radius: 3px;
+  /* Amber at rest: the playhead isn't over this property's keyframes yet, so the pin is the thing to press */
+  background-color: rgba(240,160,48,0.22);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.06), rgba(255,255,255,0));
+  color: #f7b95a;
+  /* no resting opacity: UXP ignores it, so the CEP build looked dimmer than the CCX */
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, opacity 0.12s;
+}
+.prop-pin:hover, .prop-pin.hover {
+  background-color: rgba(240,160,48,0.45);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.09), rgba(255,255,255,0));
+  color: #ffffff;
+  opacity: 1;
+}
+/* Pressed (held): a step brighter than hover. UXP's :active is unreliable, so
+   plugin.js also toggles .pressed on pointer down/up (_addPressState). */
+.prop-pin:active, .prop-pin.pressed {
+  background-color: rgba(240,160,48,0.65);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.09), rgba(255,255,255,0));
+  color: #ffffff;
+  opacity: 1;
+}
+
+/* Playhead over the pair (pin-ready) or row selected (pin-active): blue */
+.prop-pin.pin-ready, .prop-pin.pin-active {
+  background-color: rgba(74,158,255,0.22);
+  color: #7dc4ff;
+}
+.prop-pin.pin-ready:hover, .prop-pin.pin-ready.hover, .prop-pin.pin-active:hover, .prop-pin.pin-active.hover {
+  background-color: rgba(74,158,255,0.42);
+  color: #ffffff;
+}
+.prop-pin.pin-ready:active, .prop-pin.pin-ready.pressed, .prop-pin.pin-active:active, .prop-pin.pin-active.pressed {
+  background-color: rgba(74,158,255,0.62);
+  color: #ffffff;
+}
+
+/* Selected but the playhead isn't over the pair yet: amber like the row */
+.prop-pin.pin-pending {
+  background-color: rgba(240,160,48,0.22);
+  color: #f7b95a;
+}
+.prop-pin.pin-pending:hover, .prop-pin.pin-pending.hover {
+  background-color: rgba(240,160,48,0.45);
+  color: #ffffff;
+}
+.prop-pin.pin-pending:active, .prop-pin.pin-pending.pressed {
+  background-color: rgba(240,160,48,0.65);
+  color: #ffffff;
+}
+
+/* Baked (green) row */
+.prop-pin.pin-baked {
+  background-color: rgba(61,220,132,0.18);
+  color: #7ddc9a;
+}
+.prop-pin.pin-baked:hover, .prop-pin.pin-baked.hover {
+  background-color: rgba(61,220,132,0.42);
+  color: #ffffff;
+}
+.prop-pin.pin-baked:active, .prop-pin.pin-baked.pressed {
+  background-color: rgba(61,220,132,0.62);
+  color: #ffffff;
+}
+
+
+.prop-btn:hover {
+  background-color: rgba(255,255,255,0.10);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.07), rgba(255,255,255,0));
+  color: #ffffff;
+}
+
+.prop-btn.baked {
+  color: var(--green);
+  background-color: var(--green-dim);
+}
+/* Green rows aren't selectable (use the undo button); just a gentle hover */
+.prop-btn.baked:hover {
+  background-color: rgba(61,220,132,0.25);
+  color: #6cf0a6;
+  cursor: default;
+}
+
+.prop-btn.active {
+  color: #7dc4ff;
+  background-color: var(--accent-dim);
+}
+.prop-btn.active:hover {
+  background-color: rgba(74,158,255,0.26);
+  color: #8fd0ff;
+}
+
+/* Selected but the playhead isn't over its keyframes yet: orange, turns blue when it is */
+.prop-btn.active.pending {
+  color: var(--amber);
+  background-color: var(--amber-dim);
+}
+
+.prop-btn.active.pending:hover {
+  background-color: rgba(240,160,48,0.22);
+  color: #f7b95a;
+}
+
+
+/* Undo: removes the keyframes a bake added to this property. Only present on
+   baked rows; renderUI toggles display inline. */
+.prop-undo {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  margin-left: 6px;
+  border-radius: 3px;
+  background-color: rgba(61,220,132,0.18);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.06), rgba(255,255,255,0));
+  color: #7ddc9a;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.prop-undo:hover {
+  background-color: rgba(61,220,132,0.42);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.09), rgba(255,255,255,0));
+  color: #ffffff;
+}
+
+.prop-undo:active, .prop-undo.pressed {
+  background-color: rgba(61,220,132,0.62);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.09), rgba(255,255,255,0));
+  color: #ffffff;
+}
+
+/* Curve and Replace buttons on a baked row: load the curve that bake used, or
+   write the current curve in its place (same look as undo) */
+.prop-curve,
+.prop-replace {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  margin-left: 6px;
+  border-radius: 3px;
+  background-color: rgba(61,220,132,0.18);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.06), rgba(255,255,255,0));
+  color: #7ddc9a;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.prop-curve:hover,
+.prop-replace:hover {
+  background-color: rgba(61,220,132,0.42);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.09), rgba(255,255,255,0));
+  color: #ffffff;
+}
+
+.prop-curve:active, .prop-curve.pressed,
+.prop-replace:active, .prop-replace.pressed {
+  background-color: rgba(61,220,132,0.62);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.09), rgba(255,255,255,0));
+  color: #ffffff;
+}
+
+/* Replace while the graph still holds the curve that bake used: grey and inert,
+   like the dimmed Undo next to Go (_styleReplaceBtn also writes these inline) */
+.prop-replace.btn-dim,
+.prop-replace.btn-dim:hover,
+.prop-replace.btn-dim:active,
+.prop-replace.btn-dim.pressed {
+  background-color: #2b2b2b;
+  background-image: none;
+  color: #6f6f6f;
+  cursor: default;
+}
+
+/* Bake (Go's bolt) on a row without a bake: applies the curve to this property
+   alone. Blue like the ready pin; dimmed grey (written inline too, by
+   _styleReplaceBtn) while the property has no pair to apply to. */
+.prop-bake {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  margin-left: 6px;
+  border-radius: 3px;
+  background-color: rgba(74,158,255,0.22);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.06), rgba(255,255,255,0));
+  color: #7dc4ff;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.prop-bake:hover, .prop-bake.hover {
+  background-color: rgba(74,158,255,0.42);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.09), rgba(255,255,255,0));
+  color: #ffffff;
+}
+.prop-bake:active, .prop-bake.pressed {
+  background-color: rgba(74,158,255,0.62);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.09), rgba(255,255,255,0));
+  color: #ffffff;
+}
+/* The playhead isn't inside any of the property's pairs: grey like the
+   dimmed button but live, a press jumps to the nearest pair (like Go) */
+.prop-bake.bake-jump {
+  background-color: #2b2b2b;
+  background-image: linear-gradient(to right, rgba(255,255,255,0.05), rgba(255,255,255,0));
+  color: #9a9a9a;
+}
+.prop-bake.bake-jump:hover, .prop-bake.bake-jump.hover {
+  background-color: #3a3a3a;
+  color: #ffffff;
+}
+.prop-bake.bake-jump:active, .prop-bake.bake-jump.pressed {
+  background-color: #4a4a4a;
+  color: #ffffff;
+}
+.prop-bake.btn-dim,
+.prop-bake.btn-dim:hover,
+.prop-bake.btn-dim:active,
+.prop-bake.btn-dim.pressed {
+  background-color: #2b2b2b;
+  background-image: none;
+  color: #6f6f6f;
+  cursor: default;
+}
+
+
+/* ─── Status strip ──────────────────────────────────────────── */
+/* Bottom row of the panel: the status strip takes the width, Go (with its
+   floating Undo) is a fixed-width button at its right end. Rules stay on the
+   elements themselves (no descendant selectors: UXP applies those unreliably). */
+.oc-bottom-row {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.status-strip {
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  height: 32px;
+  transition: background 0.2s;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Diamond marker: an inline SVG polygon filled with currentColor, so each
+   status just sets `color` on the wrapper (UXP ignores transform on divs) */
+.status-dot {
+  display: flex;
+  align-items: center;
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  color: var(--text-faint);
+  margin-left: -1px;
+  margin-right: 6px;
+  transition: color 0.2s;
+}
+
+/* Clip name, shown ahead of the count in the amber/blue states. Truncates on
+   its own and never takes more than half the strip, so the count survives */
+.status-clip {
+  font-size: 14px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 55%;
+  margin-right: 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  transition: color 0.2s;
+}
+
+/* Truncates with an ellipsis as the strip narrows (graph on or off) */
+.status-text {
+  font-size: 14px;
+  color: var(--text-dim);
+  transition: color 0.2s;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Hover feedback whenever clicking the strip would select more properties */
+.status-strip.status-clickable { cursor: pointer; }
+.status-valid.status-clickable:hover    { background: rgba(255,255,255,0.12); }
+.status-detected.status-clickable:hover { background: rgba(255,255,255,0.12); }
+
+/* State variants */
+.status-idle .status-dot     { color: var(--text-faint); }
+
+/* Properties selected: stays grey like the detected state (the rows and lanes carry the blue) */
+.status-valid { background: transparent; }
+.status-valid .status-dot    { color: var(--text-faint); }
+.status-valid .status-text,
+.status-valid .status-clip   { color: var(--text-dim); }
+
+.status-warn  { background: transparent; }
+.status-warn .status-dot     { color: var(--text-faint); }
+.status-warn .status-text    { color: var(--text-dim); }
+.status-warn:hover           { background: rgba(255,255,255,0.04); }
+
+/* Properties detected but none selected: quiet grey (the rows carry the colour) */
+/* Same dark grey as the warn state ("Move playhead..."); only the hover differs, since this one is clickable */
+.status-detected { background: transparent; }
+.status-detected .status-dot  { color: var(--text-faint); }
+.status-detected .status-text,
+.status-detected .status-clip { color: var(--text-dim); }
+
+.status-error { background: var(--red-dim); }
+.status-error .status-dot    { color: var(--red); }
+.status-error .status-text   { color: var(--red); }
+
+/* Done: quiet grey like the other states; the green rows carry the result */
+.status-done  { background: transparent; }
+.status-done .status-dot     { color: var(--text-faint); }
+.status-done .status-text    { color: var(--text-dim); }
+
+/* ─── Action row ────────────────────────────────────────────── */
+.btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  border: none;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  font-family: var(--font);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  outline: none;
+  transition: background 0.12s, color 0.12s;
+}
+
+/* Disabled */
+.btn.btn-disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+/* Go row (undo + go) */
+/* Width is set inline to the property column's width (_tlSetGoWidth), so Go
+   sits under the rows and the status strip under the lanes */
+.go-row {
+  display: flex;
+  flex: 0 0 180px;
+  width: 180px;
+  position: relative; /* anchors the floating Undo button */
+}
+
+/* Same 4px dark strip as the handle above it, so the divider between lanes
+   and rows carries on between the status strip and Go */
+.bottom-divider {
+  width: 4px;
+  flex-shrink: 0;
+  background: #080808;
+}
+
+/* Go sits in the bottom row, so the row's border is the only one it needs */
+#go-btn { border-top: none; }
+
+/* Undo button */
+.btn-undo {
+  position: absolute;
+  right: 4px;
+  top: 4px;            /* centred in the 32px Go row */
+  width: 24px;         /* the same size as the timeline row buttons */
+  height: 24px;
+  padding: 0;          /* override .btn's padding, which squashed the icon to a dot */
+  border: none;
+  box-sizing: border-box;
+  border-radius: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: rgba(61,220,132,0.18);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.06), rgba(255,255,255,0));
+  color: #7ddc9a;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+.btn-undo:not(.btn-dim):hover {
+  background-color: rgba(61,220,132,0.42);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.09), rgba(255,255,255,0));
+  color: #ffffff;
+}
+/* Nothing to undo: stays in place, grey and inert (colours are also set inline
+   by _showUndoBtn so UXP repaints the icon) */
+.btn-undo.btn-dim {
+  /* Greyed out: an opaque grey (a green Go must not show through) and a grey
+     icon. _showUndoBtn writes the same values inline for UXP. */
+  background-color: #2b2b2b;
+  background-image: none;
+  color: #6f6f6f;
+  cursor: default;
+}
+
+/* Go button specific states */
+#go-btn {
+  color: var(--accent);
+  font-weight: 600; /* was on .btn-primary, removed 2026-09-16; .btn is 500 */
+  flex: 1;
+  height: 32px;
+  padding: 0 10px;
+  background-image: linear-gradient(to right, rgba(255,255,255,0.06), rgba(255,255,255,0));
+}
+#go-btn:not(.btn-disabled) {
+  color: var(--green);
+  background-color: var(--green-dim);
+}
+#go-btn:not(.btn-disabled):hover {
+  background-color: rgba(61,220,132,0.28);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.09), rgba(255,255,255,0));
+  color: #5ce89a;
+}
+#go-btn.btn-disabled {
+  color: #b4b4b4;
+  background-color: rgba(255,255,255,0.05);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.045), rgba(255,255,255,0));
+  opacity: 1;
+}
+/* Grey, but pressing it selects every ready property (_goSelectsAll) or, with
+   the playhead outside every pair, jumps to the nearest one (_goJumps), so it
+   gets a hover highlight; a plain grey Go (nothing ready) gets none. .hover is
+   the mirrored class from _addPressState: UXP applies compound :hover rules
+   unreliably. */
+#go-btn.btn-disabled.go-select {
+  cursor: pointer;
+}
+#go-btn.btn-disabled.go-select:hover,
+#go-btn.btn-disabled.go-select.hover {
+  color: #f2f2f2;
+  background-color: rgba(255,255,255,0.15);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.09), rgba(255,255,255,0));
+}
+/* Pressed (.pressed from _addPressState, on the button itself so UXP repaints it) */
+#go-btn:not(.btn-disabled).pressed {
+  background-color: rgba(61,220,132,0.42);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.09), rgba(255,255,255,0));
+  color: #ffffff;
+}
+#go-btn.btn-disabled.go-select.pressed {
+  color: #ffffff;
+  background-color: rgba(255,255,255,0.25);
+  background-image: linear-gradient(to right, rgba(255,255,255,0.09), rgba(255,255,255,0));
+}
+
+/* ─── Context menu ──────────────────────────────────────────── */
+.ctx-menu {
+  position: fixed;
+  z-index: 9999;
+  background: #2a2a2a;   /* a step brighter than the panel (was var(--bg)) */
+  border: none;
+  border-radius: 0;
+  padding: 4px 0;
+  min-width: 160px;
+  box-shadow: 0 6px 18px rgba(0,0,0,0.6), 0 1px 3px rgba(0,0,0,0.5);
+}
+
+.ctx-menu-item {
+  padding: 7px 14px;
+  font-family: var(--font);
+  font-size: 14px;
+  color: #d4d4d4;
+  cursor: pointer;
+  transition: background 0.1s, color 0.1s;
+}
+
+.ctx-menu-item:hover {
+  background: #383838;
+  color: var(--text);
+}
+
+.ctx-menu-item-danger { color: var(--red); }
+.ctx-menu-item-danger:hover { background: var(--red-dim); color: var(--red); }
+
+/* ─── Spinner (inside Go button during bake) ────────────────── */
+.spinner {
+  width: 13px;
+  height: 13px;
+  border: 2px solid rgba(255,255,255,0.25);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ─── Bake / Handles mode switch ────────────────────────────── */
+.mode-switch {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  background: #141414;
+  border-left: 1px solid #080808;
+  flex-shrink: 0;
+}
+
+.mode-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #8b8b8b;
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 5px 8px;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.mode-btn:hover {
+  color: #e0e0e0;
+  background: #222222;
+}
+
+.mode-btn.is-active {
+  background: #232b26;
+  color: #7ddc9a;
+  border-color: rgba(61, 220, 132, 0.35);
+}

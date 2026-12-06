@@ -124,6 +124,15 @@
       modes: [
         { id: "delete-empty-tracks", name: "Delete Empty Tracks", click: "click" }
       ]
+    },
+    {
+      id: "open-curve",
+      name: "Graph Curve",
+      about: "Opens the bezier keyframe curve & ease editor",
+      svg: '<svg viewBox="0 0 20 20" aria-hidden="true"><path class="line s2 round" d="M3.5,16 C8.5,16 11.5,4 16.5,4"/><line class="line" x1="3.5" y1="16" x2="9" y2="16" stroke-width="1.3" opacity=".6"/><line class="line" x1="11" y1="4" x2="16.5" y2="4" stroke-width="1.3" opacity=".6"/><circle class="fill" cx="3.5" cy="16" r="1.7"/><circle class="fill" cx="16.5" cy="4" r="1.7"/><circle class="fill" cx="9" cy="16" r="1.4"/><circle class="fill" cx="11" cy="4" r="1.4"/></svg>',
+      modes: [
+        { id: "open-curve", name: "Open Graph Curve", click: "click" }
+      ]
     }
   ];
 
@@ -139,7 +148,7 @@
   ];
 
   var STORAGE_KEY = "openClick.settings.v2";
-  var CURRENT_VERSION = "1.0.9";
+  var CURRENT_VERSION = "1.0.10";
   var RELEASES_API = "https://api.github.com/repos/Ns345543/openClick/releases/latest";
   var RELEASES_PAGE = "https://github.com/Ns345543/openClick/releases/latest";
 
@@ -294,6 +303,7 @@
       align: "center",
       columns: "auto",
       fill: false,
+      fit: false,
       flash: true,
       cutFrames: 10,
       clearMotion: true,
@@ -358,6 +368,7 @@
         align: (parsed.align === "left" || parsed.align === "right") ? parsed.align : "center",
         columns: (parsed.columns === "1" || parsed.columns === "2" || parsed.columns === "3" || parsed.columns === "4") ? parsed.columns : "auto",
         fill: !!parsed.fill,
+        fit: !!parsed.fit,
         flash: parsed.flash !== false,
         cutFrames: clampInt(parsed.cutFrames, 1, 120, 10),
         clearMotion: parsed.clearMotion !== undefined ? !!parsed.clearMotion : true,

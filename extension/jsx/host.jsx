@@ -516,13 +516,31 @@
         return ticks;
     }
 
-    function donorUidFor(rateTicks) {
-        var hex = Math.round(rateTicks).toString(16);
-        while (hex.length < 12) hex = "0" + hex;
-        return "a1c0de00-0000-4000-8000-" + hex;
+    function sequenceFrameSize(sequence) {
+        var w = 1920;
+        var h = 1080;
+        try {
+            var sw = parseInt(sequence.frameSizeHorizontal, 10);
+            if (isFinite(sw) && sw > 0) w = sw;
+        } catch (eW) {}
+        try {
+            var sh = parseInt(sequence.frameSizeVertical, 10);
+            if (isFinite(sh) && sh > 0) h = sh;
+        } catch (eH) {}
+        return { width: w, height: h, key: w + "x" + h };
     }
 
-    function buildDonorFile(template, rateTicks, uid) {
+    function donorUidFor(rateTicks, width, height) {
+        var hex = Math.round(rateTicks).toString(16);
+        while (hex.length < 12) hex = "0" + hex;
+        var wHex = (Math.round(width || 1920) & 0xFFFF).toString(16);
+        while (wHex.length < 4) wHex = "0" + wHex;
+        var hHex = (Math.round(height || 1080) & 0xFFFF).toString(16);
+        while (hHex.length < 4) hHex = "0" + hHex;
+        return "a1c0" + wHex + "-" + hHex + "-4000-8000-" + hex;
+    }
+
+    function buildDonorFile(template, rateTicks, uid, width, height) {
         var text = "";
         try {
             template.encoding = "UTF-8";
@@ -535,14 +553,22 @@
         try { template.close(); } catch (eClose2) {}
         if (!text) return null;
 
+        var wStr = String(Math.round(width || 1920));
+        var hStr = String(Math.round(height || 1080));
         text = text.split(DONOR_BASE_RATE_TICKS).join(String(Math.round(rateTicks)));
         text = text.split(DONOR_BASE_UID).join(uid);
+        text = text.split("<MZ.Sequence.PreviewFrameSizeWidth>1920</MZ.Sequence.PreviewFrameSizeWidth>")
+                   .join("<MZ.Sequence.PreviewFrameSizeWidth>" + wStr + "</MZ.Sequence.PreviewFrameSizeWidth>");
+        text = text.split("<MZ.Sequence.PreviewFrameSizeHeight>1080</MZ.Sequence.PreviewFrameSizeHeight>")
+                   .join("<MZ.Sequence.PreviewFrameSizeHeight>" + hStr + "</MZ.Sequence.PreviewFrameSizeHeight>");
+        text = text.split("<FrameRect>0,0,1920,1080</FrameRect>")
+                   .join("<FrameRect>0,0," + wStr + "," + hStr + "</FrameRect>");
 
         // Try the system temp folder first, then the user's AppData folder.
         // Each folder gets a fixed name first and a unique name second, in
         // case a previous copy is still held open or is read-only.
         var folders = donorFolders();
-        var baseName = "alc-donor-" + Math.round(rateTicks);
+        var baseName = "alc-donor-" + Math.round(rateTicks) + "-" + wStr + "x" + hStr;
         for (var f = 0; f < folders.length; f++) {
             var names = [baseName + ".prproj", baseName + "-" + (new Date().getTime()) + ".prproj"];
             for (var n = 0; n < names.length; n++) {
@@ -605,10 +631,12 @@
         var cache = state();
         var projectPath = normalizePath(project.path);
         var rateTicks = rateTicksOf(sequence);
-        var uid = donorUidFor(rateTicks);
+        var fSize = sequenceFrameSize(sequence);
+        var uid = donorUidFor(rateTicks, fSize.width, fSize.height);
 
         if (cache.projectPath === projectPath &&
-            String(cache.rateTicks) === String(rateTicks)) {
+            String(cache.rateTicks) === String(rateTicks) &&
+            String(cache.frameSizeKey || "") === fSize.key) {
             // Reuse the cached item handle: walking the project tree on every
             // click is expensive once a project holds thousands of items.
             var cachedItem = cache.adjustmentItem;
@@ -650,7 +678,7 @@
             if (!template) {
                 return { ok: false, code: "DONOR_MISSING", message: "The adjustment layer source is missing. Reinstall the extension." };
             }
-            var donorFile = buildDonorFile(template, rateTicks, uid);
+            var donorFile = buildDonorFile(template, rateTicks, uid, fSize.width, fSize.height);
             if (!donorFile) {
                 return { ok: false, code: "DONOR_IMPORT_FAILED", message: "Could not load the layer source. Reinstall the extension and retry." };
             }
@@ -694,6 +722,7 @@
 
         cache.projectPath = projectPath;
         cache.rateTicks = String(rateTicks);
+        cache.frameSizeKey = fSize.key;
         cache.adjustmentNodeId = String(item.nodeId);
         cache.adjustmentItem = item;
         cache.donorSequenceId = "";
@@ -4948,7 +4977,10 @@
             var halfTicks = Math.round(spanTicks / 2);
 
             var sel = videoItemsOf(selectionItems(sequence));
-            var map = sel.length ? selectedVideoMap(sequence, sel) : null;
+            if (!sel.length) {
+                return response(false, "NO_VIDEO_SELECTION", "Select at least one video clip in the timeline.");
+            }
+            var map = selectedVideoMap(sequence, sel);
             var cutMap = {};
             var cuts = [];
             var vCount = trackCountOf(sequence.videoTracks);
@@ -5224,6 +5256,138 @@
         return pad(hh) + ":" + pad(mm) + ":" + pad(ss) + ":" + pad(ff);
     }
 
+    var FRAMES_BIN_NAME = "Frames openClick";
+
+    function ensureRootSubBin(project, binName) {
+        var root = null;
+        try { root = project.rootItem; } catch (eRoot) { root = null; }
+        if (!root) return null;
+        var count = 0;
+        try { count = root.children.numItems; } catch (eCount) { count = 0; }
+        for (var i = 0; i < count; i++) {
+            var child = null;
+            try { child = root.children[i]; } catch (eChild) { child = null; }
+            if (!child) continue;
+            var type = -1;
+            try { type = child.type; } catch (eType) { type = -1; }
+            var name = "";
+            try { name = String(child.name); } catch (eName) { name = ""; }
+            if (type === 2 && name === binName) return child;
+        }
+        try { return root.createBin(binName); } catch (eCreateBin) { return null; }
+    }
+
+    function resolveFramesExportFolder(project) {
+        var targetPath = "";
+        try {
+            var projPath = project && project.path ? String(project.path) : "";
+            if (projPath) {
+                var projFile = new File(projPath);
+                if (projFile && projFile.parent && projFile.parent.exists) {
+                    targetPath = projFile.parent.fsName + "/Frames openClick";
+                }
+            }
+        } catch (eProj) {}
+        if (!targetPath) {
+            try {
+                if (typeof Folder !== "undefined" && Folder.userData) {
+                    targetPath = Folder.userData.fsName + "/openClick/Frames";
+                }
+            } catch (eUd) {}
+        }
+        if (!targetPath) {
+            try {
+                if (typeof Folder !== "undefined" && Folder.temp) {
+                    targetPath = Folder.temp.fsName + "/openClick_Frames";
+                }
+            } catch (eTmp) {}
+        }
+        if (!targetPath) return null;
+        var folder = new Folder(targetPath);
+        if (!folder.exists) {
+            try { folder.create(); } catch (eCreate) {}
+        }
+        if (folder.exists) return folder;
+
+        try {
+            if (typeof Folder !== "undefined" && Folder.temp) {
+                var fallback = new Folder(Folder.temp.fsName + "/openClick_Frames");
+                if (!fallback.exists) fallback.create();
+                if (fallback.exists) return fallback;
+            }
+        } catch (eFb) {}
+        return null;
+    }
+
+    function findImportedFrameItem(bin, targetFsPath, prevCount) {
+        if (!bin || !bin.children) return null;
+        var normTarget = normalizePath(targetFsPath);
+        var count = 0;
+        try { count = bin.children.numItems; } catch (eN) { count = 0; }
+        for (var i = count - 1; i >= 0; i--) {
+            var ch = bin.children[i];
+            if (!ch) continue;
+            var type = -1;
+            try { type = ch.type; } catch (eT) { type = -1; }
+            if (type === 2) continue;
+            try {
+                var mp = ch.getMediaPath ? normalizePath(ch.getMediaPath()) : "";
+                if (mp && mp === normTarget) return ch;
+            } catch (eMp) {}
+        }
+        if (count > prevCount) {
+            for (var j = count - 1; j >= prevCount; j--) {
+                var recent = bin.children[j];
+                if (!recent) continue;
+                var rType = -1;
+                try { rType = recent.type; } catch (eRt) { rType = -1; }
+                if (rType !== 2) return recent;
+            }
+        }
+        return null;
+    }
+
+    function findFreeVideoTrackAbove(sequence, startTicks, endTicks, startFromTrackIndex) {
+        var vCount = trackCountOf(sequence.videoTracks);
+        var begin = Math.max(0, startFromTrackIndex);
+        for (var t = begin; t < vCount; t++) {
+            var tr = sequence.videoTracks[t];
+            if (isVideoTrackFreeSimple(tr, startTicks, endTicks)) {
+                return { trackIndex: t, track: tr };
+            }
+        }
+        return null;
+    }
+
+    function setStillRangeTicks(projectItem, durTicks) {
+        if (!projectItem || !isFinite(durTicks) || durTicks <= 0) return;
+        var durStr = String(Math.round(durTicks));
+        var durSec = durTicks / TICKS_PER_SECOND;
+        try {
+            if (typeof projectItem.clearInPoint === "function") projectItem.clearInPoint();
+            if (typeof projectItem.clearOutPoint === "function") projectItem.clearOutPoint();
+        } catch (eClr) {}
+        try {
+            projectItem.setInPoint("0", 4);
+            projectItem.setOutPoint(durStr, 4);
+        } catch (eTicks4) {}
+        var curDur = trimmedItemDurationTicks(projectItem);
+        if (!isFinite(curDur) || Math.abs(curDur - durTicks) > 25401600) {
+            try {
+                projectItem.setInPoint(0, 1);
+                projectItem.setOutPoint(durSec, 1);
+            } catch (eSec1) {}
+        }
+    }
+
+    function findWrittenPng(candidateFsPath) {
+        var f1 = new File(candidateFsPath);
+        if (f1.exists && f1.length > 0) return f1;
+        var f2 = new File(candidateFsPath + ".png");
+        if (f2.exists && f2.length > 0) return f2;
+        return null;
+    }
+
     function freezeFrame(holdMode) {
         try {
             var project = null;
@@ -5234,9 +5398,13 @@
             try { sequence = project.activeSequence; } catch (eS) { sequence = null; }
             if (!activeSequenceReadable(sequence)) return response(false, "NO_ACTIVE_SEQUENCE", "Open a sequence first.");
 
-            var posTicks = ticksOf(sequence.getPlayerPosition());
+            var playerPos = null;
+            try { playerPos = sequence.getPlayerPosition(); } catch (ePos) { playerPos = null; }
+            var posTicks = ticksOf(playerPos);
             if (!isFinite(posTicks)) return response(false, "NO_PLAYHEAD", "Could not read playhead position.");
 
+            var fTicks = frameTicksOf(sequence);
+            var tolerance = fTicks + NEST_TOLERANCE_TICKS;
             var sel = videoItemsOf(selectionItems(sequence));
             var targetEntry = null;
             var i, c;
@@ -5252,7 +5420,8 @@
                     }
                     if (!targetEntry) targetEntry = ent;
                 }
-            } else {
+            }
+            if (!targetEntry) {
                 var vCount = trackCountOf(sequence.videoTracks);
                 for (i = vCount - 1; i >= 0; i--) {
                     var tr = sequence.videoTracks[i];
@@ -5272,70 +5441,132 @@
                 }
             }
 
-            if (!targetEntry) return response(false, "NO_CLIP_AT_PLAYHEAD", "Place the playhead over a video clip.");
+            if (!targetEntry) {
+                return response(false, "NO_CLIP_AT_PLAYHEAD", "Place the playhead over a video clip.");
+            }
 
-            var clip = targetEntry.clip;
-            var clipStart = ticksOf(clip.start);
-            var clipEnd = ticksOf(clip.end);
-            var tolerance = frameTicksOf(sequence) + NEST_TOLERANCE_TICKS;
+            var clipEnd = ticksOf(targetEntry.clip.end);
+            var freezeTicks = 2 * TICKS_PER_SECOND;
+            if (holdMode && isFinite(clipEnd) && clipEnd > posTicks + fTicks) {
+                freezeTicks = clipEnd - posTicks;
+            }
+            var endTicks = posTicks + freezeTicks;
+
+            var outFolder = resolveFramesExportFolder(project);
+            if (!outFolder) {
+                return response(false, "FRAME_FOLDER_FAILED", "Could not create a Frames folder for the exported PNG.");
+            }
+
+            var seqName = "Frame";
+            try {
+                if (sequence.name) {
+                    seqName = String(sequence.name).replace(/[\\\/:*?"<>|\r\n\t]+/g, "_").replace(/^\s+|\s+$/g, "") || "Frame";
+                }
+            } catch (eSeqN) {}
+
+            var tcFormatted = "";
+            try {
+                var seqSettings = sequence.getSettings();
+                if (playerPos && typeof playerPos.getFormatted === "function" && seqSettings) {
+                    tcFormatted = String(playerPos.getFormatted(seqSettings.videoFrameRate, seqSettings.videoDisplayFormat));
+                }
+            } catch (eFmt) {}
+            if (!tcFormatted) tcFormatted = ticksToTimecode(sequence, posTicks);
 
             try { app.enableQE(); } catch (eQe) {}
-            var qeSeq = typeof qe !== "undefined" && qe ? qe.project.getActiveSequence() : null;
-            if (!qeSeq) return response(false, "QE_UNAVAILABLE", "Premiere QE interface unavailable.");
-
-            var qeTrack = qeSeq.getVideoTrackAt(targetEntry.trackIndex);
-            if (!qeTrack) return response(false, "NO_TRACK", "Could not access video track.");
-
-            if (posTicks > clipStart + tolerance && posTicks < clipEnd - tolerance) {
-                try { qeTrack.razor(ticksToTimecode(sequence, posTicks)); } catch (eRz) {}
-            }
-
-            // Find the clip segment starting at or containing the playhead.
-            var trDom = sequence.videoTracks[targetEntry.trackIndex];
-            var domCount = 0;
-            try { domCount = trDom.clips.numItems; } catch (eDc) { domCount = 0; }
-            var holdClip = null;
-            var holdStart = posTicks;
-            var holdEnd = clipEnd;
-            for (c = 0; c < domCount; c++) {
-                var cand = trDom.clips[c];
-                if (!cand) continue;
-                var cs2 = ticksOf(cand.start);
-                var ce2 = ticksOf(cand.end);
-                if (Math.abs(cs2 - posTicks) <= tolerance || (posTicks >= cs2 && posTicks < ce2)) {
-                    holdClip = cand;
-                    holdStart = cs2;
-                    holdEnd = ce2;
-                    break;
+            var qeSeq = typeof qe !== "undefined" && qe && qe.project ? qe.project.getActiveSequence() : null;
+            var qeTc = "";
+            try {
+                if (qeSeq && qeSeq.CTI && qeSeq.CTI.timecode) {
+                    qeTc = String(qeSeq.CTI.timecode);
                 }
-            }
-            if (!holdClip) holdClip = clip;
+            } catch (eCti) {}
 
-            var qeHold = findQeClipItem(targetEntry.trackIndex, holdStart, holdEnd, qeSeq, false, tolerance);
-            if (qeHold && typeof qeHold.setSpeed === "function") {
+            var exportTc = qeTc || tcFormatted;
+            var tcSlug = (tcFormatted || exportTc).replace(/[:;]+/g, "-").replace(/[^A-Za-z0-9_-]+/g, "");
+            var stamp = String(new Date().getTime()).slice(-5);
+            var basePath = outFolder.fsName + "/" + seqName + "_" + (tcSlug || "frame") + "_" + stamp + ".png";
+            var baseFile = new File(basePath);
+            var targetFsPath = baseFile.fsName;
+            var exportedFile = null;
+
+            if (qeSeq && typeof qeSeq.exportFramePNG === "function") {
                 try {
-                    qeHold.setSpeed(0, "", false, false, false);
-                } catch (eSp) {
-                    try { qeHold.setSpeed(0); } catch (eSp2) {}
-                }
+                    qeSeq.exportFramePNG(exportTc, targetFsPath);
+                } catch (eExpQe) {}
+                exportedFile = findWrittenPng(targetFsPath);
             }
 
-            if (!holdMode) {
-                // Default freeze frame: keep 2 seconds on the frozen segment if it was split.
-                var fTicks = frameTicksOf(sequence);
-                var twoSecEnd = holdStart + 2 * TICKS_PER_SECOND;
-                if (holdEnd > twoSecEnd + fTicks) {
-                    try {
-                        var tEnd = new Time();
-                        tEnd.ticks = String(Math.round(twoSecEnd));
-                        holdClip.end = tEnd;
-                    } catch (eEnd) {}
-                }
+            if (!exportedFile && typeof sequence.exportFramePNG === "function") {
+                try {
+                    sequence.exportFramePNG(playerPos, targetFsPath);
+                } catch (eExpDom) {}
+                exportedFile = findWrittenPng(targetFsPath);
             }
 
-            return response(true, "OK", holdMode ? "Frame held from playhead." : "Freeze frame created.");
+            if (!exportedFile) {
+                return response(false, "EXPORT_FRAME_FAILED", "Premiere Pro could not export the playhead frame as PNG.");
+            }
+
+            var framesBin = ensureRootSubBin(project, FRAMES_BIN_NAME);
+            if (!framesBin) {
+                return response(false, "BIN_FAILED", "Could not create the \"" + FRAMES_BIN_NAME + "\" bin.");
+            }
+
+            var prevBinCount = 0;
+            try { prevBinCount = framesBin.children ? framesBin.children.numItems : 0; } catch (ePbc) { prevBinCount = 0; }
+
+            var importOk = false;
+            try {
+                importOk = !!project.importFiles([exportedFile.fsName], true, framesBin, false);
+            } catch (eImp) {
+                try {
+                    importOk = !!project.importFiles([exportedFile.fsName], true, framesBin);
+                } catch (eImp2) { importOk = false; }
+            }
+
+            var frameItem = findImportedFrameItem(framesBin, exportedFile.fsName, prevBinCount);
+            if (!frameItem) {
+                return response(false, "IMPORT_FRAME_FAILED", "Exported frame PNG could not be imported into \"" + FRAMES_BIN_NAME + "\".");
+            }
+
+            setStillRangeTicks(frameItem, freezeTicks);
+            var itemDurTicks = trimmedItemDurationTicks(frameItem);
+            var checkEndTicks = (isFinite(itemDurTicks) && itemDurTicks > 0)
+                ? Math.max(endTicks, posTicks + itemDurTicks)
+                : endTicks;
+
+            var highestOccupied = findHighestOccupiedVideoTrackInRange(sequence, posTicks, checkEndTicks);
+            var dest = findFreeVideoTrackAbove(sequence, posTicks, checkEndTicks, highestOccupied + 1);
+            if (!dest) {
+                var beforeTracks = trackCountOf(sequence.videoTracks);
+                if (addVideoTrack(sequence)) {
+                    try { sequence = project.activeSequence; } catch (eRefSeq) {}
+                    var afterTracks = trackCountOf(sequence.videoTracks);
+                    if (afterTracks > beforeTracks) {
+                        var newIdx = afterTracks - 1;
+                        dest = { trackIndex: newIdx, track: sequence.videoTracks[newIdx] };
+                    }
+                }
+            }
+            if (!dest || !dest.track) {
+                return response(false, "NO_FREE_TRACK", "Unlock or add a video track above the clip for the freeze frame.");
+            }
+
+            var placed = placeProjectItemOnTrack(dest.track, dest.trackIndex, frameItem, posTicks, endTicks);
+            if (!placed || !placed.clip) {
+                return response(false, "PLACE_FRAME_FAILED", "Exported frame to \"" + FRAMES_BIN_NAME + "\", but could not place it on the timeline.");
+            }
+
+            return response(
+                true,
+                "OK",
+                holdMode
+                    ? "Freeze frame held from playhead (" + exportedFile.name + ")."
+                    : "Freeze frame added (" + exportedFile.name + ")."
+            );
         } catch (e) {
-            return response(false, "UNEXPECTED_ERROR", "Could not create freeze frame.");
+            return response(false, "UNEXPECTED_ERROR", "Could not create freeze frame: " + String(e && e.message ? e.message : e));
         }
     }
 
@@ -5396,6 +5627,157 @@
         }
     }
 
+    function mergeSpans(spans) {
+        if (!spans || !spans.length) return [];
+        spans.sort(function (a, b) { return a.s - b.s; });
+        var out = [{ s: spans[0].s, e: spans[0].e }];
+        for (var i = 1; i < spans.length; i++) {
+            var last = out[out.length - 1];
+            if (spans[i].s <= last.e) {
+                if (spans[i].e > last.e) last.e = spans[i].e;
+            } else {
+                out.push({ s: spans[i].s, e: spans[i].e });
+            }
+        }
+        return out;
+    }
+
+    function sequenceClipSpans(sequence, includeAudio) {
+        var spans = [];
+        var sets = includeAudio ? [sequence.videoTracks, sequence.audioTracks] : [sequence.videoTracks];
+        for (var sIdx = 0; sIdx < sets.length; sIdx++) {
+            var tracks = sets[sIdx];
+            var tCount = trackCountOf(tracks);
+            for (var t = 0; t < tCount; t++) {
+                var tr = tracks[t];
+                if (!tr) continue;
+                var cc = 0;
+                try { cc = tr.clips.numItems; } catch (eCc) { cc = 0; }
+                for (var c = 0; c < cc; c++) {
+                    var cl = tr.clips[c];
+                    if (!cl) continue;
+                    var st = ticksOf(cl.start);
+                    var en = ticksOf(cl.end);
+                    if (isFinite(st) && isFinite(en) && en > st) {
+                        spans.push({ s: st, e: en });
+                    }
+                }
+            }
+        }
+        return mergeSpans(spans);
+    }
+
+    function emptyGapsFromSpans(merged, minTicks) {
+        var gaps = [];
+        var cursor = 0;
+        for (var i = 0; i < merged.length; i++) {
+            if (merged[i].s - cursor >= minTicks) {
+                gaps.push({ s: cursor, e: merged[i].s });
+            }
+            if (merged[i].e > cursor) cursor = merged[i].e;
+        }
+        return gaps;
+    }
+
+    function lockedTrackCoversRange(sequence, sTicks, eTicks) {
+        var sets = [sequence.videoTracks, sequence.audioTracks];
+        for (var sIdx = 0; sIdx < sets.length; sIdx++) {
+            var tracks = sets[sIdx];
+            var tCount = trackCountOf(tracks);
+            for (var t = 0; t < tCount; t++) {
+                var tr = tracks[t];
+                if (!tr || !trackIsLocked(tr)) continue;
+                var cc = 0;
+                try { cc = tr.clips.numItems; } catch (eCc) { cc = 0; }
+                for (var c = 0; c < cc; c++) {
+                    var cl = tr.clips[c];
+                    if (!cl) continue;
+                    var st = ticksOf(cl.start);
+                    var en = ticksOf(cl.end);
+                    if (en > sTicks && st < eTicks) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    function findQeEmptyItem(qeSeq, sSec, eSec, tolSec) {
+        if (!qeSeq) return null;
+        var vCount = 0;
+        var aCount = 0;
+        try { vCount = qeSeq.numVideoTracks; } catch (eV) { vCount = 0; }
+        try { aCount = qeSeq.numAudioTracks; } catch (eA) { aCount = 0; }
+
+        for (var pass = 0; pass < 2; pass++) {
+            var count = pass === 0 ? vCount : aCount;
+            for (var t = 0; t < count; t++) {
+                var qt = null;
+                try { qt = pass === 0 ? qeSeq.getVideoTrackAt(t) : qeSeq.getAudioTrackAt(t); } catch (eTr) { qt = null; }
+                if (!qt) continue;
+                var nItems = 0;
+                try { nItems = qt.numItems; } catch (eN) { nItems = 0; }
+                for (var i = 0; i < nItems; i++) {
+                    var it = null;
+                    try { it = qt.getItemAt(i); } catch (eIt) { it = null; }
+                    if (!it) continue;
+                    var typ = "";
+                    try { typ = String(it.type || ""); } catch (eTy) { typ = ""; }
+                    if (typ !== "Empty") continue;
+                    var is = NaN, ie = NaN;
+                    try { is = Number(it.start.seconds); } catch (eS) {}
+                    try { ie = Number(it.end.seconds); } catch (eE) {}
+                    if (isFinite(is) && isFinite(ie) && Math.abs(is - sSec) <= tolSec && Math.abs(ie - eSec) <= tolSec) {
+                        return it;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    function closeSequenceGaps(sequence, fTicks) {
+        try { app.enableQE(); } catch (eQe) {}
+        var closed = 0;
+        var tolSec = Math.max(0.02, (fTicks / TICKS_PER_SECOND) * 0.75);
+        var blocked = {};
+        for (var guard = 0; guard < 100; guard++) {
+            var merged = sequenceClipSpans(sequence, true);
+            var gaps = emptyGapsFromSpans(merged, fTicks * 0.5);
+            if (!gaps.length) break;
+
+            var targetGap = null;
+            for (var gi = 0; gi < gaps.length; gi++) {
+                var g = gaps[gi];
+                var gk = Math.round(g.s) + ":" + Math.round(g.e);
+                if (blocked[gk]) continue;
+                if (lockedTrackCoversRange(sequence, g.s, g.e)) {
+                    blocked[gk] = true;
+                    continue;
+                }
+                targetGap = g;
+                break;
+            }
+            if (!targetGap) break;
+
+            var qeSeq = null;
+            try { qeSeq = qe.project.getActiveSequence(); } catch (eQs) { qeSeq = null; }
+            var emptyItem = findQeEmptyItem(qeSeq, targetGap.s / TICKS_PER_SECOND, targetGap.e / TICKS_PER_SECOND, tolSec);
+            var didRipple = false;
+            if (emptyItem && typeof emptyItem.rippleDelete === "function") {
+                try {
+                    emptyItem.rippleDelete();
+                    didRipple = true;
+                } catch (eRd) { didRipple = false; }
+            }
+            if (didRipple) {
+                closed++;
+            } else {
+                blocked[Math.round(targetGap.s) + ":" + Math.round(targetGap.e)] = true;
+            }
+        }
+        return closed;
+    }
+
     function qcCheck(fixGaps, clearMarkers) {
         try {
             var project = null;
@@ -5422,7 +5804,7 @@
                 for (var d = 0; d < toDel.length; d++) {
                     try { markers.deleteMarker(toDel[d]); } catch (eDm) {}
                 }
-                return response(true, "OK", "Cleared " + toDel.length + " QC marker(s).");
+                return response(true, "OK", toDel.length ? ("Removed " + toDel.length + " QC marker(s).") : "No QC markers.");
             }
 
             var fTicks = frameTicksOf(sequence);
@@ -5430,58 +5812,48 @@
             var tinyThreshold = fTicks * 2.5;
             var issues = 0;
             var fixed = 0;
+            var seen = {};
 
-            function addQcMarker(ticks, title, colorIdx, comment) {
-                if (!markers) return;
+            function addQcMarker(ticks, title, colorIdx, comment, kindKey) {
+                if (!markers) return false;
+                var dk = Math.round(ticks / fTicks) + "|" + kindKey;
+                if (seen[dk]) return false;
+                seen[dk] = true;
                 try {
                     var m = markers.createMarker(ticks / TICKS_PER_SECOND);
                     m.name = title;
                     m.comments = comment || "";
                     if (typeof m.setColorByIndex === "function") m.setColorByIndex(colorIdx);
-                } catch (eCm) {}
-            }
-
-            // Check gaps on V1 (primary track)
-            var vCount = trackCountOf(sequence.videoTracks);
-            if (vCount > 0 && !trackIsLocked(sequence.videoTracks[0])) {
-                var v0 = sequence.videoTracks[0];
-                var v0Clips = [];
-                var c0 = 0;
-                try { c0 = v0.clips.numItems; } catch (e0) { c0 = 0; }
-                for (var i = 0; i < c0; i++) {
-                    if (v0.clips[i]) v0Clips.push(v0.clips[i]);
-                }
-                v0Clips.sort(function (a, b) { return ticksOf(a.start) - ticksOf(b.start); });
-                var cursor = 0;
-                for (i = 0; i < v0Clips.length; i++) {
-                    var cs = ticksOf(v0Clips[i].start);
-                    var ce = ticksOf(v0Clips[i].end);
-                    var gap = cs - cursor;
-                    if (gap > fTicks * 0.5) {
-                        if (fixGaps) {
-                            try {
-                                var mv = new Time();
-                                mv.seconds = -gap / TICKS_PER_SECOND;
-                                v0Clips[i].move(mv);
-                                ce -= gap;
-                                fixed++;
-                            } catch (eMg) {}
-                        } else {
-                            addQcMarker(cursor, "QC: Gap", 2, (gap / fTicks).toFixed(0) + " frame gap");
-                            issues++;
-                        }
-                    }
-                    if (ce > cursor) cursor = ce;
+                    return true;
+                } catch (eCm) {
+                    return false;
                 }
             }
 
-            // Check offline, disabled, and tiny clips across all video & audio tracks
+            if (fixGaps) {
+                fixed = closeSequenceGaps(sequence, fTicks);
+            }
+
+            // Mark any remaining black video gaps across all video tracks
+            var videoSpans = sequenceClipSpans(sequence, false);
+            var videoGaps = emptyGapsFromSpans(videoSpans, fTicks * 0.5);
+            for (var gi = 0; gi < videoGaps.length; gi++) {
+                var vg = videoGaps[gi];
+                var gapFrames = Math.max(1, Math.round((vg.e - vg.s) / fTicks));
+                if (addQcMarker(vg.s, "QC: Gap", 2, gapFrames + " frame gap of black", "gap")) {
+                    issues++;
+                }
+            }
+
+            // Check offline, switched-off, and tiny clips across all video & audio tracks
             var sets = [sequence.videoTracks, sequence.audioTracks];
             for (var sIdx = 0; sIdx < sets.length; sIdx++) {
                 var tracks = sets[sIdx];
                 var tCount = trackCountOf(tracks);
                 for (var t = 0; t < tCount; t++) {
                     var tr = tracks[t];
+                    if (!tr) continue;
+                    var trackTag = (sIdx === 0 ? "V" : "A") + (t + 1);
                     var cc = 0;
                     try { cc = tr.clips.numItems; } catch (eCc) { cc = 0; }
                     for (var c = 0; c < cc; c++) {
@@ -5489,28 +5861,38 @@
                         if (!cl) continue;
                         var st = ticksOf(cl.start);
                         var en = ticksOf(cl.end);
-                        if (en - st <= tinyThreshold) {
-                            addQcMarker(st, "QC: Tiny Clip", 5, "Clip is <= 2 frames");
-                            issues++;
-                        }
+                        if (!isFinite(st) || !isFinite(en) || en <= st) continue;
+
+                        try {
+                            if (cl.projectItem && typeof cl.projectItem.isOffline === "function" && cl.projectItem.isOffline()) {
+                                if (addQcMarker(st, "QC: Offline Media", 1, "Media is offline (" + trackTag + ")", "offline")) {
+                                    issues++;
+                                }
+                            }
+                        } catch (eOff) {}
+
                         var isDis = false;
                         try { isDis = cl.disabled === true; } catch (eDis) {}
                         if (isDis) {
-                            addQcMarker(st, "QC: Disabled Clip", 3, "Clip is disabled");
-                            issues++;
-                        }
-                        try {
-                            if (cl.projectItem && typeof cl.projectItem.isOffline === "function" && cl.projectItem.isOffline()) {
-                                addQcMarker(st, "QC: Offline Media", 1, "Media is offline");
+                            if (addQcMarker(st, "QC: Switched Off", 3, "Clip is disabled (" + trackTag + ")", "disabled")) {
                                 issues++;
                             }
-                        } catch (eOff) {}
+                        }
+
+                        if (en - st <= tinyThreshold) {
+                            var fLen = Math.max(1, Math.round((en - st) / fTicks));
+                            if (addQcMarker(st, "QC: Tiny Clip", 5, fLen + " frame clip (" + trackTag + ")", "tiny")) {
+                                issues++;
+                            }
+                        }
                     }
                 }
             }
 
-            if (!issues && !fixed) return response(true, "OK", "QC Check: No issues found.");
-            return response(true, "OK", "QC Check: " + fixed + " gap(s) closed, " + issues + " marker(s) added.");
+            if (!issues && !fixed) return response(true, "OK", "No gaps, offline media, switched-off, or tiny clips.");
+            if (fixed && !issues) return response(true, "OK", "Closed " + fixed + " gap(s). Nothing else to mark.");
+            if (fixed && issues) return response(true, "OK", "Closed " + fixed + " gap(s), marked " + issues + " issue(s).");
+            return response(true, "OK", "Marked " + issues + " QC issue(s).");
         } catch (e) {
             return response(false, "UNEXPECTED_ERROR", "QC Check failed.");
         }
@@ -5670,7 +6052,7 @@
     }
 
     var OpenClick = {
-        version: "1.0.47",
+        version: "1.0.52",
         createAdjustmentLayer: createAdjustmentLayer,
         adjustmentLayerOnCuts: adjustmentLayerOnCuts,
         removeAdjustmentLayers: removeAdjustmentLayers,

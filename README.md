@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/Ns345543/openClick/releases/latest">
-    <img src="https://img.shields.io/badge/version-1.0.9-2f81f7?style=flat-square" alt="Version 1.0.9">
+    <img src="https://img.shields.io/badge/version-1.0.10-2f81f7?style=flat-square" alt="Version 1.0.10">
   </a>
   <img src="https://img.shields.io/badge/Premiere%20Pro-2022%2B-9999ff?style=flat-square" alt="Premiere Pro 2022 or newer">
   <img src="https://img.shields.io/badge/CEP-9%2B-232323?style=flat-square" alt="CEP 9 or newer">
@@ -21,7 +21,7 @@
 
 ## Features
 
-- **12 Timeline Tools** in a compact, resizable vertical or horizontal toolbar styled like Premiere Pro's native Tools panel.
+- **13 Timeline Tools** in a compact, resizable vertical or horizontal toolbar styled like Premiere Pro's native Tools panel.
 - **Modifier Shortcuts**: Every multi-mode button supports **Click**, **Shift+Click**, **Ctrl+Click**, and **Alt+Click** for faster editing without extra buttons.
 - **Customize Everything**: Show/hide tools, drag-and-drop to reorder buttons directly on the toolbar or in Settings, pick custom accent colors, and bind custom keyboard shortcuts.
 - **Floating Native Feedback**: Rounded floating status toasts and 1-second hover previews that stay crisp outside the panel bounds.
@@ -32,7 +32,7 @@
 
 | Tool | Click | Modifier Clicks |
 | :--- | :--- | :--- |
-| **Adjustment Layer** | Add layer over each selected clip (or 5 s at playhead) | **Shift**: combine across selection · **Ctrl**: on every cut · **Alt**: without Transform |
+| **Adjustment Layer** | Add layer over each selected clip (or 5 s at playhead) | **Shift**: combine across selection · **Ctrl**: per selected clip (multi-cut) · **Alt**: without Transform |
 | **Color Matte** | Pick a color and place it over selection/playhead at sequence resolution | — |
 | **New Sequence** | Create an empty sequence matching the active sequence settings | — |
 | **Staircase / Unstaircase** | Step selected clips upward track-by-track | **Shift**: video only · **Alt**: flatten down · **Shift+Alt**: flatten video only |
@@ -44,6 +44,7 @@
 | **Nested Clips** | Nest each selected clip individually | **Shift**: nest all into one · **Alt**: unnest back to timeline |
 | **Reverb Cut** | End audio at playhead or clip end with an echo tail | — |
 | **Delete Empty Tracks** | Remove all empty video and audio tracks | — |
+| **Graph Curve** | Open the bezier keyframe speed & ease curve editor window | **Modes**: **Bake** keyframes or **Handles** (native Bezier handles) |
 
 ---
 
