@@ -7,6 +7,7 @@ $ExtSrc   = Join-Path $Root 'extension'
 $Dist     = Join-Path $Root 'dist'
 $SetupCs  = Join-Path $Root 'installer\OpenClickSetup.cs'
 $IconFile = Join-Path $BuildDir 'icon.ico'
+$IconPng  = Join-Path $ExtSrc 'assets\icon.png'
 $OutExe   = Join-Path $Dist 'openClick-Setup.exe'
 
 $Csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -39,6 +40,7 @@ if (Test-Path -LiteralPath $OutExe) { Remove-Item -LiteralPath $OutExe -Force }
     "/out:$OutExe" `
     "/win32icon:$IconFile" `
     "/resource:$PayloadZip,extension.zip" `
+    "/resource:$IconPng,icon.png" `
     /reference:System.dll `
     /reference:System.Drawing.dll `
     /reference:System.Windows.Forms.dll `
