@@ -109,11 +109,11 @@
     },
     {
       id: "reverb-cut",
-      name: "Reverb Cut",
-      about: "Adds echo tail at playhead or clip end",
+      name: "Reverb",
+      about: "Convolution reverb with tail (configure Space, Size, Mix & Tail in Settings)",
       svg: '<svg viewBox="0 0 20 20" aria-hidden="true"><path class="line s2 round" d="M2.75,7.5 V12.5 M5.75,3.25 V16.75 M8.75,5.5 V14.5"/><path class="line s2 round" opacity=".55" d="M12.25,7.25 V12.75 M15.25,8.5 V11.5 M18,9.6 V10.4"/></svg>',
       modes: [
-        { id: "reverb-cut", name: "Reverb Cut", click: "click" }
+        { id: "reverb-cut", name: "Apply Reverb", click: "click" }
       ]
     },
     {
@@ -123,6 +123,34 @@
       svg: '<svg viewBox="0 0 20 20" aria-hidden="true"><mask id="tracks-clear"><rect width="20" height="20" fill="#fff"/><circle cx="14" cy="12" r="5.5" fill="#000"/></mask><g mask="url(#tracks-clear)"><path class="line s2 round" d="M4.25,5.75 H3.25 a1.5,1.5 0 0 0 -1.5,1.5 V10.5 a1.5,1.5 0 0 0 1.5,1.5 H4.25 M15.75,5.75 H16.75 a1.5,1.5 0 0 1 1.5,1.5 V10.5 a1.5,1.5 0 0 1 -1.5,1.5 H15.75"/><path class="line s2" d="M6.417,5.75 H8.917 M6.417,12 H8.917 M11.083,5.75 H13.583 M11.083,12 H13.583"/></g><mask id="tracks-x"><circle cx="14" cy="12" r="4.25" fill="#fff"/><path d="M12.55,10.55 L15.45,13.45 M15.45,10.55 L12.55,13.45" stroke="#000" stroke-width="1.3" stroke-linecap="round"/></mask><rect class="fill" width="20" height="20" mask="url(#tracks-x)"/></svg>',
       modes: [
         { id: "delete-empty-tracks", name: "Delete Empty Tracks", click: "click" }
+      ]
+    },
+    {
+      id: "true-duplicate",
+      name: "True Duplicate",
+      about: "Creates an independent unlinked copy of selected nested clip(s)",
+      svg: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect class="line s2" x="2.75" y="6.25" width="9.5" height="9.5" rx="1.75"/><path class="line s2 round" d="M7.25,6.25 V4.5 A1.75,1.75 0 0 1 9,2.75 H15.5 A1.75,1.75 0 0 1 17.25,4.5 V11 A1.75,1.75 0 0 1 15.5,12.75 H12.25"/><path class="line s2 round" d="M7.5,9.25 V12.75 M5.75,11 H9.25"/></svg>',
+      modes: [
+        { id: "true-duplicate", name: "True Duplicate", click: "click" }
+      ]
+    },
+    {
+      id: "paste-image",
+      name: "Paste Image",
+      about: "Saves clipboard image to project openClick Paste folder & adds to timeline",
+      svg: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect class="line s2" x="3.25" y="3.75" width="13.5" height="13.5" rx="2"/><circle class="fill" cx="7.4" cy="7.6" r="1.4"/><path class="line s2 round" d="M3.75,14.25 L8.1,9.9 L11.1,12.9 L13.4,10.6 L16.25,13.5"/></svg>',
+      modes: [
+        { id: "paste-image", name: "Paste Image from Clipboard", click: "click" }
+      ]
+    },
+    {
+      id: "step-delay",
+      name: "Step Delay",
+      about: "Click: stagger later · Alt: stagger earlier (set step in Settings)",
+      svg: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect class="line s2" x="5.25" y="4.25" width="9.5" height="4.5" rx="1.25"/><rect class="line s2" x="5.25" y="11.25" width="9.5" height="4.5" rx="1.25"/><path class="line s2 round" d="M2.25,6.5 L4,6.5 M16,13.5 L17.75,13.5"/></svg>',
+      modes: [
+        { id: "step-delay", name: "Step Delay (Stagger Later)", click: "click" },
+        { id: "step-delay:forward", name: "Step Delay (Stagger Earlier)", click: "alt" }
       ]
     },
     {
@@ -148,7 +176,7 @@
   ];
 
   var STORAGE_KEY = "openClick.settings.v2";
-  var CURRENT_VERSION = "1.0.10";
+  var CURRENT_VERSION = "1.0.11";
   var RELEASES_API = "https://api.github.com/repos/Ns345543/openClick/releases/latest";
   var RELEASES_PAGE = "https://github.com/Ns345543/openClick/releases/latest";
 
@@ -308,8 +336,12 @@
       cutFrames: 10,
       clearMotion: true,
       qcFix: true,
-      reverbFrames: 5,
+      reverbSpace: "hall",
+      reverbSize: 60,
+      reverbMix: 35,
       reverbSeconds: 3,
+      reverbMute: true,
+      stepDelay: 1,
       checkUpdates: true,
       lastNotifiedRelease: "",
       shortcuts: {}
@@ -320,6 +352,13 @@
     var n = parseInt(val, 10);
     if (!isFinite(n)) return fallback;
     return Math.max(min, Math.min(max, n));
+  }
+
+  function clampTenthStep(val, min, max, fallback) {
+    var n = parseFloat(val);
+    if (!isFinite(n)) return fallback;
+    var clamped = Math.max(min, Math.min(max, n));
+    return Math.round(clamped * 10) / 10;
   }
 
   function loadSettings() {
@@ -373,8 +412,12 @@
         cutFrames: clampInt(parsed.cutFrames, 1, 120, 10),
         clearMotion: parsed.clearMotion !== undefined ? !!parsed.clearMotion : true,
         qcFix: parsed.qcFix !== undefined ? !!parsed.qcFix : true,
-        reverbFrames: clampInt(parsed.reverbFrames, 1, 60, 5),
-        reverbSeconds: clampInt(parsed.reverbSeconds, 1, 15, 3),
+        reverbSpace: (parsed.reverbSpace === "room" || parsed.reverbSpace === "hall" || parsed.reverbSpace === "cathedral" || parsed.reverbSpace === "plate") ? parsed.reverbSpace : "hall",
+        reverbSize: clampInt(parsed.reverbSize, 0, 100, 60),
+        reverbMix: clampInt(parsed.reverbMix, 5, 100, 35),
+        reverbSeconds: clampTenthStep(parsed.reverbSeconds, 0, 10, 3),
+        reverbMute: parsed.reverbMute !== undefined ? !!parsed.reverbMute : true,
+        stepDelay: clampTenthStep(parsed.stepDelay, 0.1, 30, 1),
         checkUpdates: parsed.checkUpdates !== false,
         lastNotifiedRelease: typeof parsed.lastNotifiedRelease === "string" ? parsed.lastNotifiedRelease : "",
         shortcuts: parsed.shortcuts && typeof parsed.shortcuts === "object" ? parsed.shortcuts : {}

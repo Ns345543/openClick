@@ -64,6 +64,8 @@
                   <circle r="7" fill="rgba(74,158,255,0.12)"/>
                   <circle r="5" fill="#fff" stroke="#fff" stroke-width="1.5"/>
                 </g>
+                <line id="sg-pv-line" stroke="rgba(255,255,255,0.42)" stroke-width="1.2" stroke-dasharray="3,3" opacity="0" visibility="hidden"/>
+                <circle id="sg-pv-dot" r="4.5" fill="#ffffff" stroke="#4a9eff" stroke-width="2" opacity="0" visibility="hidden"/>
               </g>
             </svg>
             <!-- Tool column down the graph area's left side: A-curve, Bounce, Add Point (folded into the graph menu when the area is too short, _tbLayout) -->
@@ -76,6 +78,9 @@
             <div id="zoom-btn" class="tool-btn"><svg width="16" height="16" viewBox="0 0 12 12" fill="none"><circle cx="5" cy="5" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/><line x1="7.6" y1="7.6" x2="10.5" y2="10.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></div>
             <!-- Full Screen: the graph area's bottom-left corner, under Zoom (_setGraphFull) -->
             <div id="graph-full" class="tool-btn"><svg class="ic-expand" width="16" height="16" viewBox="0 0 12 12" fill="none"><path d="M1.5 4.5V1.5h3M7.5 1.5h3v3M10.5 7.5v3h-3M4.5 10.5h-3v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="ic-collapse" style="display:none" width="16" height="16" viewBox="0 0 12 12" fill="none"><path d="M4.5 1.5v3h-3M7.5 1.5v3h3M10.5 7.5h-3v3M1.5 7.5h3v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+            <!-- Motion preview strip & Play toggle -->
+            <div id="pv-track" class="pv-track"><div id="pv-ball" class="pv-ball"></div></div>
+            <div id="pv-play-btn" class="tool-btn pv-play-btn" title="Play animation preview"><svg class="ic-play" width="14" height="14" viewBox="0 0 12 12" fill="none"><polygon points="3,2 10.5,6 3,10" fill="currentColor"/></svg><svg class="ic-stop" style="display:none" width="14" height="14" viewBox="0 0 12 12" fill="none"><rect x="2.5" y="2.5" width="7" height="7" rx="1" fill="currentColor"/></svg></div>
           </div>
         </div>
         <!-- Bounce mode settings (plugin.js _bnInit builds the contents; shown inline while the mode is on) -->
@@ -154,8 +159,9 @@
         <span id="status-text" class="status-text">Select a clip</span>
       </div>
       <div id="mode-switch" class="mode-switch" role="group" aria-label="Apply mode">
-        <button type="button" id="mode-bake-btn" class="mode-btn is-active" data-mode="bake" title="Bake keyframes along the curve">Bake</button>
-        <button type="button" id="mode-handles-btn" class="mode-btn" data-mode="handles" title="Shape Bezier handles without adding extra keyframes (1D properties)">Handles</button>
+        <button type="button" id="mode-bake-btn" class="mode-btn is-active" data-mode="bake" title="Bake dense keyframes along the curve">Bake</button>
+        <button type="button" id="mode-smart-btn" class="mode-btn" data-mode="smart" title="Adaptive Bezier keyframes: only adds extra handles where needed">Smart</button>
+        <button type="button" id="mode-handles-btn" class="mode-btn" data-mode="handles" title="Shape native Bezier handles on existing 2 keyframes">Handles</button>
       </div>
       <!-- Continues the lanes/rows drag handle down between the strip and Go (not draggable itself) -->
       <div class="bottom-divider"></div>

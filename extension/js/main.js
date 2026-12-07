@@ -14,12 +14,16 @@
   var nestButton = document.getElementById("nest-clips");
   var reverbButton = document.getElementById("reverb-cut");
   var deleteTracksButton = document.getElementById("delete-empty-tracks");
+  var trueDupButton = document.getElementById("true-duplicate");
+  var pasteImgButton = document.getElementById("paste-image");
+  var stepDelayButton = document.getElementById("step-delay");
   var curveButton = document.getElementById("open-curve");
   var settingsButton = document.getElementById("open-settings");
   var buttons = [
     layerButton, colorMatteButton, newSeqButton, staircaseButton,
     freezeButton, fitButton, attrButton, qcButton, gridButton,
-    nestButton, reverbButton, deleteTracksButton, curveButton, settingsButton
+    nestButton, reverbButton, deleteTracksButton, trueDupButton,
+    pasteImgButton, stepDelayButton, curveButton, settingsButton
   ].filter(Boolean);
   var pending = false;
   var currentSettings = window.OpenClickConfig ? window.OpenClickConfig.loadSettings() : { flash: true, shortcuts: {} };
@@ -232,7 +236,7 @@
     var wrappedScript = [
       "(function(){",
       "try{",
-      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.52'){",
+      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.56'){",
       "$.evalFile(new File(" + scriptString(hostPath()) + "));",
       "}",
       "return " + script + ";",
@@ -418,12 +422,47 @@
 
   function reverbCut() {
     if (pending) return;
-    var cutFrames = (currentSettings && currentSettings.reverbFrames) || 5;
-    var echoSecs = (currentSettings && currentSettings.reverbSeconds) || 3;
-    run("OpenClick.reverbCut(" + cutFrames + ", " + echoSecs + ")", 30000, {
-      ok: "Added Reverb Cut.",
-      error: "Could not apply Reverb Cut."
-    }, reverbButton);
+    if (!window.OpenClickReverb) {
+      finish("Reverb engine is unavailable. Reopen the panel.", "error", reverbButton);
+      return;
+    }
+    if (!window.OpenClickReverb.findFfmpeg()) {
+      finish("FFmpeg was not found. Install FFmpeg to use Reverb.", "error", reverbButton);
+      return;
+    }
+
+    setBusy(true, reverbButton);
+    setActiveTool(reverbButton);
+
+    evalHostJson("OpenClick.readReverbSource()", 30000, function (srcRes) {
+      if (!srcRes || !srcRes.ok || !srcRes.data) {
+        finish((srcRes && srcRes.message) || "Select audio clip(s) on the timeline first.", "error", reverbButton);
+        return;
+      }
+
+      var cfg = currentSettings || {};
+      var opts = {
+        space: cfg.reverbSpace || "hall",
+        size: cfg.reverbSize !== undefined ? cfg.reverbSize : 60,
+        mix: cfg.reverbMix !== undefined ? cfg.reverbMix : 35,
+        tail: cfg.reverbSeconds !== undefined ? cfg.reverbSeconds : 3,
+        mute: cfg.reverbMute !== false
+      };
+
+      window.OpenClickReverb.applyToClips(srcRes.data, opts, function (errRender, rendered) {
+        if (errRender || !rendered || !rendered.items || !rendered.items.length) {
+          finish(errRender || "Could not render Reverb audio.", "error", reverbButton);
+          return;
+        }
+        evalHostJson("OpenClick.placeReverbClips(" + JSON.stringify({ items: rendered.items }) + ")", 45000, function (plRes) {
+          if (plRes && plRes.ok) {
+            finish(plRes.message || "Applied Reverb.", "ok", reverbButton);
+          } else {
+            finish((plRes && plRes.message) || "Could not place Reverb audio.", "error", reverbButton);
+          }
+        });
+      });
+    });
   }
 
   function deleteEmptyTracks() {
@@ -432,6 +471,140 @@
       ok: "Deleted empty tracks.",
       error: "Could not delete empty tracks."
     }, deleteTracksButton);
+  }
+
+  function trueDuplicate() {
+    if (pending) return;
+    run("OpenClick.trueDuplicate()", 60000, {
+      ok: "Created independent duplicate(s).",
+      error: "Could not duplicate nested clip."
+    }, trueDupButton);
+  }
+
+  function stepDelay(event) {
+    if (pending) return;
+    var reverse = !!(event && event.altKey);
+    var secs = (currentSettings && currentSettings.stepDelay !== undefined) ? Number(currentSettings.stepDelay) : 1;
+    if (!isFinite(secs) || secs <= 0) secs = 1;
+    run("OpenClick.stepDelay(" + secs + ", " + (reverse ? "true" : "false") + ")", 30000, {
+      ok: reverse ? ("Stepped upper clips earlier by " + secs + "s.") : ("Stepped upper clips later by " + secs + "s."),
+      error: "Could not step delay clips."
+    }, stepDelayButton);
+  }
+
+  function evalHostJson(script, timeoutMs, cb) {
+    var cep = window.__adobe_cep__;
+    if (!cep || typeof cep.evalScript !== "function") {
+      cb({ ok: false, message: "The Premiere bridge is unavailable. Reopen the panel." });
+      return;
+    }
+    var wrappedScript = [
+      "(function(){",
+      "try{",
+      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.56'){",
+      "$.evalFile(new File(" + scriptString(hostPath()) + "));",
+      "}",
+      "return " + script + ";",
+      "}catch(e){",
+      "var m=String(e&&e.message?e.message:e).replace(/\\\\/g,'\\\\\\\\').replace(/\"/g,'\\\\\"').replace(/\\r|\\n/g,' ');",
+      "return '{\"ok\":false,\"code\":\"EVAL_ERROR\",\"message\":\"'+m+'\"}';",
+      "}",
+      "})()"
+    ].join("");
+    var settled = false;
+    var timer = setTimeout(function () {
+      if (settled) return;
+      settled = true;
+      cb({ ok: false, message: "Premiere did not respond. Try again." });
+    }, timeoutMs);
+    cep.evalScript(wrappedScript, function (raw) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        cb(JSON.parse(raw));
+      } catch (e) {
+        cb({ ok: false, message: replyText(raw) || "Premiere did not respond." });
+      }
+    });
+  }
+
+  function pasteImage() {
+    if (pending) return;
+    setBusy(true, pasteImgButton);
+    setActiveTool(pasteImgButton);
+
+    evalHostJson("OpenClick.getPasteImageTarget()", 15000, function (res) {
+      if (!res || !res.ok || !res.filePath) {
+        finish((res && res.message) || "Open a Premiere project first.", "error", pasteImgButton);
+        return;
+      }
+
+      var savedPath = "";
+      try {
+        var cp = window.require("child_process");
+        var fs = window.require("fs");
+        var path = window.require("path");
+        var outPath = String(res.filePath).replace(/\//g, "\\");
+        var outDir = path.dirname(outPath);
+        if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
+
+        var psCode = [
+          "$ErrorActionPreference = 'Stop'",
+          "Add-Type -AssemblyName System.Windows.Forms",
+          "Add-Type -AssemblyName System.Drawing",
+          "$dest = '" + outPath.replace(/'/g, "''") + "'",
+          "if ([System.Windows.Forms.Clipboard]::ContainsImage()) {",
+          "  $img = [System.Windows.Forms.Clipboard]::GetImage()",
+          "  if ($img -ne $null) {",
+          "    $img.Save($dest, [System.Drawing.Imaging.ImageFormat]::Png)",
+          "    Write-Output ('OK:' + $dest)",
+          "    exit 0",
+          "  }",
+          "}",
+          "if ([System.Windows.Forms.Clipboard]::ContainsFileDropList()) {",
+          "  $files = [System.Windows.Forms.Clipboard]::GetFileDropList()",
+          "  foreach ($f in $files) {",
+          "    if ($f -match '\\.(png|jpe?g|bmp|gif|webp|tiff?)$' -and (Test-Path -LiteralPath $f)) {",
+          "      $ext = [System.IO.Path]::GetExtension($f)",
+          "      $copyDest = [System.IO.Path]::ChangeExtension($dest, $ext)",
+          "      Copy-Item -LiteralPath $f -Destination $copyDest -Force",
+          "      Write-Output ('OK:' + $copyDest)",
+          "      exit 0",
+          "    }",
+          "  }",
+          "}",
+          "Write-Output 'NO_IMAGE'"
+        ].join("\n");
+
+        var encoded = Buffer.from(psCode, "utf16le").toString("base64");
+        var out = cp.execFileSync("powershell.exe", ["-NoProfile", "-STA", "-EncodedCommand", encoded], {
+          encoding: "utf8",
+          timeout: 15000,
+          windowsHide: true
+        }).trim();
+
+        if (out.indexOf("OK:") === 0) {
+          savedPath = out.slice(3).trim();
+        } else {
+          finish("No image found on clipboard.", "error", pasteImgButton);
+          return;
+        }
+        if (!savedPath || !fs.existsSync(savedPath) || fs.statSync(savedPath).size === 0) {
+          finish("Clipboard image could not be saved.", "error", pasteImgButton);
+          return;
+        }
+      } catch (eClip) {
+        finish("Could not read image from clipboard.", "error", pasteImgButton);
+        return;
+      }
+
+      setBusy(false, null);
+      run("OpenClick.placePastedImage(" + scriptString(savedPath.replace(/\\/g, "/")) + ")", 30000, {
+        ok: "Image pasted into openClick Paste.",
+        error: "Could not place pasted image on timeline."
+      }, pasteImgButton);
+    });
   }
 
   function hexToRgba(hex, alpha) {
@@ -612,6 +785,9 @@
       "nest-clips": nestButton,
       "reverb-cut": reverbButton,
       "delete-empty-tracks": deleteTracksButton,
+      "true-duplicate": trueDupButton,
+      "paste-image": pasteImgButton,
+      "step-delay": stepDelayButton,
       "open-curve": curveButton
     };
 
@@ -640,16 +816,80 @@
     layoutToolbar();
   }
 
+  var curvePopup = null;
+  var curveToggleBusy = false;
+
   function openCurveWindow() {
     var cep = window.__adobe_cep__;
     if (cep && typeof cep.requestOpenExtension === "function") {
+      if (curveToggleBusy) return;
+      curveToggleBusy = true;
+      var token = String(Date.now()) + "_" + Math.random().toString(36).slice(2, 7);
+      var closedAck = false;
+      var done = false;
+
+      function cleanup() {
+        try { window.removeEventListener("storage", onStorage); } catch (eS) {}
+        try {
+          if (typeof cep.removeEventListener === "function") {
+            cep.removeEventListener("com.openclick2.curve.closed-ack", onCepAck);
+          }
+        } catch (eC) {}
+      }
+      function finishToggle() {
+        if (done) return;
+        done = true;
+        curveToggleBusy = false;
+        cleanup();
+        if (!closedAck) {
+          try { cep.requestOpenExtension("com.openclick2.curve", ""); } catch (eReq) {}
+        }
+      }
+      function onCepAck(ev) {
+        if (!ev || !ev.data || String(ev.data) === token) {
+          closedAck = true;
+          finishToggle();
+        }
+      }
+      function onStorage(ev) {
+        if (ev && ev.key === "openClick.curve.ack" && ev.newValue === token) {
+          closedAck = true;
+          finishToggle();
+        }
+      }
+
       try {
-        cep.requestOpenExtension("com.openclick2.curve", "");
-        return;
-      } catch (eReq) {}
+        window.addEventListener("storage", onStorage);
+        if (typeof cep.addEventListener === "function") {
+          cep.addEventListener("com.openclick2.curve.closed-ack", onCepAck);
+        }
+        try { localStorage.setItem("openClick.curve.toggle", token); } catch (eLs) {}
+        if (typeof cep.dispatchEvent === "function") {
+          var appId = "PPRO";
+          try {
+            var env = JSON.parse(cep.getHostEnvironment());
+            if (env && env.appId) appId = env.appId;
+          } catch (eEnv) {}
+          cep.dispatchEvent({
+            type: "com.openclick2.curve.toggle-close",
+            scope: "APPLICATION",
+            appId: appId,
+            extensionId: "com.openclick2.panel",
+            data: token
+          });
+        }
+      } catch (eEvt) {}
+
+      setTimeout(finishToggle, 85);
+      return;
     }
     try {
-      window.open("curve.html", "openClickCurve", "width=520,height=440");
+      if (curvePopup && !curvePopup.closed) {
+        curvePopup.close();
+        curvePopup = null;
+        return;
+      }
+      curvePopup = window.open("curve.html", "openClickCurve", "width=520,height=440");
     } catch (eWin) {}
   }
 
@@ -705,6 +945,10 @@
     else if (modeId === "nest-clips:alt") nestClips({ shiftKey: false, altKey: true });
     else if (modeId === "reverb-cut") reverbCut();
     else if (modeId === "delete-empty-tracks") deleteEmptyTracks();
+    else if (modeId === "true-duplicate") trueDuplicate();
+    else if (modeId === "paste-image") pasteImage();
+    else if (modeId === "step-delay") stepDelay({ altKey: false });
+    else if (modeId === "step-delay:forward") stepDelay({ altKey: true });
     else if (modeId === "open-curve") openCurveWindow();
   }
 
@@ -746,6 +990,9 @@
   if (nestButton) nestButton.addEventListener("click", nestClips);
   if (reverbButton) reverbButton.addEventListener("click", reverbCut);
   if (deleteTracksButton) deleteTracksButton.addEventListener("click", deleteEmptyTracks);
+  if (trueDupButton) trueDupButton.addEventListener("click", trueDuplicate);
+  if (pasteImgButton) pasteImgButton.addEventListener("click", pasteImage);
+  if (stepDelayButton) stepDelayButton.addEventListener("click", stepDelay);
   if (curveButton) curveButton.addEventListener("click", openCurveWindow);
   if (settingsButton) settingsButton.addEventListener("click", openSettingsWindow);
 

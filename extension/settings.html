@@ -13,7 +13,7 @@
       <img class="brand-icon" src="assets/icon.png" alt="">
       <span class="brand-title">openClick</span>
       <span class="brand-divider" aria-hidden="true"></span>
-      <span class="brand-version">v1.0.10</span>
+      <span class="brand-version">v1.0.11</span>
     </h1>
   </header>
 
@@ -144,26 +144,60 @@
       </div>
       <p class="note">Closes empty gaps itself. Off, QC Check only adds markers.</p>
 
-      <h2 class="section-title">Reverb Cut</h2>
+      <h2 class="section-title">Reverb</h2>
       <div class="group">
         <div class="row">
-          <span class="label">Cut length</span>
-          <div class="stepper" id="opt-reverbFrames" role="group" aria-label="Cut length">
-            <button type="button" data-step="-1" aria-label="Shorter">&minus;</button>
-            <span class="value" aria-live="polite">5 frames</span>
-            <button type="button" data-step="1" aria-label="Longer">+</button>
+          <span class="label">Space</span>
+          <div class="choice" role="radiogroup" aria-label="Reverb space" id="opt-reverbSpace">
+            <button type="button" role="radio" data-value="room">Room</button>
+            <button type="button" role="radio" data-value="hall">Hall</button>
+            <button type="button" role="radio" data-value="cathedral">Cathedral</button>
+            <button type="button" role="radio" data-value="plate">Plate</button>
           </div>
         </div>
         <div class="row">
-          <span class="label">Echo length</span>
-          <div class="stepper" id="opt-reverbSeconds" role="group" aria-label="Echo length">
+          <span class="label">Room size</span>
+          <div class="stepper" id="opt-reverbSize" role="group" aria-label="Room size">
+            <button type="button" data-step="-1" aria-label="Smaller">&minus;</button>
+            <span class="value" aria-live="polite">60%</span>
+            <button type="button" data-step="1" aria-label="Larger">+</button>
+          </div>
+        </div>
+        <div class="row">
+          <span class="label">Mix</span>
+          <div class="stepper" id="opt-reverbMix" role="group" aria-label="Reverb mix">
+            <button type="button" data-step="-1" aria-label="Less wet">&minus;</button>
+            <span class="value" aria-live="polite">35%</span>
+            <button type="button" data-step="1" aria-label="More wet">+</button>
+          </div>
+        </div>
+        <div class="row">
+          <span class="label">Tail length</span>
+          <div class="stepper" id="opt-reverbSeconds" role="group" aria-label="Tail length">
             <button type="button" data-step="-1" aria-label="Shorter">&minus;</button>
             <span class="value" aria-live="polite">3 seconds</span>
             <button type="button" data-step="1" aria-label="Longer">+</button>
           </div>
         </div>
+        <div class="row">
+          <span class="label">Mute original clip</span>
+          <button type="button" class="switch" role="switch" id="opt-reverbMute" aria-checked="true" aria-label="Mute original clip"></button>
+        </div>
       </div>
-      <p class="note">How much before the cut goes into the echo, and how long the reverb rings out.</p>
+      <p class="note">Renders convolution reverb with tail on a free audio track (powered by FFmpeg).</p>
+
+      <h2 class="section-title">Step Delay</h2>
+      <div class="group">
+        <div class="row">
+          <span class="label">Shift amount</span>
+          <div class="stepper" id="opt-stepDelay" role="group" aria-label="Step delay">
+            <button type="button" data-step="-1" aria-label="Shorter">&minus;</button>
+            <span class="value" aria-live="polite">1 second</span>
+            <button type="button" data-step="1" aria-label="Longer">+</button>
+          </div>
+        </div>
+      </div>
+      <p class="note">Click staggers stacked clips later per track; Alt-click staggers upper clips earlier.</p>
 
       <h2 class="section-title">Updates</h2>
       <div class="group">
@@ -172,7 +206,7 @@
           <button type="button" class="switch" role="switch" id="opt-checkUpdates" aria-checked="true" aria-label="Check for updates on launch"></button>
         </div>
         <div class="row">
-          <span class="label" id="opt-updateStatus">openClick v1.0.10</span>
+          <span class="label" id="opt-updateStatus">openClick v1.0.11</span>
           <button type="button" class="pill" id="opt-checkNow">Check Now</button>
         </div>
       </div>

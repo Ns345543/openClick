@@ -908,12 +908,12 @@ function detectContext(needFull) {
       // bake was undone outside the panel (Ctrl+Z), so the record is dropped.
       var bakeIds = [];
       var bakeCurve = null;
+      var bakeMode = null;
       var tlSpans = []; // every live record on this property, for the mini timeline
       for (var _bi = 0; _bi < _undoStack.length; _bi++) {
         var _bb = _undoStack[_bi];
         for (var _bj = _bb.length - 1; _bj >= 0; _bj--) {
           var _inf = _bb[_bj];
-          if (_inf.isHandles) continue;
           if (_inf.compIdx !== p.compIdx || _inf.propIdx !== p.propIdx) continue;
           if (_inf.isAudio !== undefined && !!_inf.isAudio !== !!p.isAudio) continue;
           // Restored records carry their sequence id; never match another sequence's clips
@@ -935,7 +935,7 @@ function detectContext(needFull) {
           // head-trimmed adjustment layer): follow it
           if (!_alive && _ocRebase(_inf, p)) _alive = true;
           var _fcRec = Math.round((p.kf1Time - p.kf0Time) * (_inf.fps || p.seqFps || p.fps));
-          if (!_alive || (!p.isOutside && _fcRec > (_inf.step || 1) && p.kf0Time >= _inf.kf0Time - 0.0001 && p.kf1Time <= _inf.kf1Time + 0.0001)) {
+          if (!_alive || (!_inf.isHandles && !p.isOutside && _fcRec > (_inf.step || 1) && p.kf0Time >= _inf.kf0Time - 0.0001 && p.kf1Time <= _inf.kf1Time + 0.0001)) {
             // Dormant, not dropped: Ctrl+Z in Premiere can't reach a ZXP bake,
             // but undoing the edit before it (a moved keyframe) breaks the
             // fingerprint, and the redo puts it back. Dropping the record then
@@ -954,6 +954,7 @@ function detectContext(needFull) {
           if (p.isOutside || p.kf0Time < _inf.kf0Time - 0.0001 || p.kf1Time > _inf.kf1Time + 0.0001) continue;
           bakeIds.push(_inf.id);
           if (!bakeCurve && _inf.curve) bakeCurve = _inf.curve;
+          if (!bakeMode) bakeMode = _inf.mode || (_inf.isHandles ? 'handles' : 'bake');
         }
       }
       var _phM = p.clipInPoint + (ph - p.clipStart) * (p.speed || 1);
@@ -969,6 +970,7 @@ function detectContext(needFull) {
       _entry.tlOut = !!p.isOutside;
       _entry.tlSpans = tlSpans;
       if (bakeCurve) _entry.bakeCurve = bakeCurve;
+      if (bakeMode) _entry.bakeMode = bakeMode;
       // Nearest 2+ frame pair, for the status strip's click-to-jump
       var _near = (p.kfSecs && p.kfSecs.length) ? _ocNearestPair(p.kfSecs, _phM, p.fps) : null;
       if (_near) { _entry.nearSec = _seqT(p, _near.start); _entry.nearDist = _near.dist / (p.speed || 1); }
@@ -1014,13 +1016,28 @@ function detectContext(needFull) {
       // pairs don't produce a useless "302.35s - 302.36s"), or it's inside pairs
       // that are all one frame apart, i.e. already baked.
       var anyInside = false, hintP = null;
+      var hasBakeRec = false, hasSmartRec = false, hasHandlesRec = false;
+      for (var pi2 = 0; pi2 < paramList.length; pi2++) {
+        if (!paramList[pi2].tlOut && paramList[pi2].bakeIds && paramList[pi2].bakeIds.length) {
+          var bm = paramList[pi2].bakeMode || 'bake';
+          if (bm === 'handles') hasHandlesRec = true;
+          else if (bm === 'smart') hasSmartRec = true;
+          else hasBakeRec = true;
+        }
+      }
       for (var hi = 0; hi < bestParams.length; hi++) {
         if (!bestParams[hi].isOutside) anyInside = true;
         if (hintP === null && bestParams[hi].frameCount >= 2) hintP = bestParams[hi];
       }
       if (hintP === null) hintP = bestParams[0];
       var outHint = anyInside
-        ? 'Already baked here. Move the playhead to an unbaked keyframe pair'
+        ? (hasBakeRec
+            ? 'Already baked here. Move the playhead to an unbaked keyframe pair'
+            : hasSmartRec
+              ? 'Smart curve applied \u2014 tweak curve & Go/Replace, or Undo'
+              : hasHandlesRec
+                ? 'Handles applied \u2014 tweak curve & Go/Replace, or Undo'
+                : 'Already baked here. Move the playhead to an unbaked keyframe pair')
         : 'Move playhead between keyframes (' + hintP.kf0Time.toFixed(2) + 's \u2013 ' + hintP.kf1Time.toFixed(2) + 's)';
       return _ocReturn(_jsonStringify({
         status: 'outside',
@@ -1137,7 +1154,6 @@ function _ocPairCovered(nodeId, clipName, clipStart, displayName, kfSecs, kf0, k
     var b = _undoStack[bi];
     for (var bj = 0; bj < b.length; bj++) {
       var inf = b[bj];
-      if (inf.isHandles) continue;
       if (inf.nodeId && nodeId) { if (inf.nodeId !== nodeId) continue; }
       else if (inf.clipName !== (clipName || '') || Math.abs(inf.clipStart - clipStart) > 0.0005) continue;
       if (inf.displayName && displayName && inf.displayName !== displayName) continue;
@@ -1262,6 +1278,7 @@ function _ocWriteTarget(tg, curve, stepReq, bSeqId) {
     displayName: label,
     times: addedTimes,
     step: step,                // keyframe spacing used, so a wider pair inside the span means an outside undo
+    mode: 'bake',
     curve: curve,              // for the row's "load baked curve" button
     seqId: bSeqId,             // records are restored across sessions; never match another sequence's clips
   }};
@@ -1282,9 +1299,108 @@ function _ocFindKeyObj(liveKeys, sec) {
   return null;
 }
 
-// Helper-keyframe Bezier aiming for both 1D properties and 2D compound
-// properties (Position, Anchor Point) so Handles mode leaves only the
-// endpoint keyframes with shaped Bezier handles (no baked keyframes).
+// Inverse X(m) = 0.5*m + 1.5*m^2 - m^3 for Premiere Pro's fixed 1/6-handle Bezier.
+function _ocNatUAt(x) {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  var lo = 0, hi = 1;
+  for (var i = 0; i < 16; i++) {
+    var m = (lo + hi) * 0.5;
+    if (0.5 * m + 1.5 * m * m - m * m * m < x) lo = m; else hi = m;
+  }
+  return (lo + hi) * 0.5;
+}
+
+function _ocNatEvalY(r, y0, y1, aSeg, bSeg) {
+  var m = _ocNatUAt(r), om = 1 - m;
+  var c0 = om * om * om + 3 * om * om * m;
+  var c1 = 3 * om * m * m + m * m * m;
+  var ka = 0.5 * om * om * m;
+  var kb = 0.5 * om * m * m;
+  return c0 * y0 + c1 * y1 + ka * aSeg - kb * bSeg;
+}
+
+// Compute normalized clamping bounds [loY, hiY] combining curve range and property limits.
+function _ocNatBounds(curve, val0, val1, isCompound, isAudio, isOpacity, isScale) {
+  var minC = 0, maxC = 1;
+  for (var i = 1; i < 32; i++) {
+    var y = _sampleBezier(i / 32, curve);
+    if (y < minC) minC = y;
+    if (y > maxC) maxC = y;
+  }
+  var loY = minC, hiY = maxC;
+  if (!isCompound && typeof val0 === 'number' && typeof val1 === 'number') {
+    var dv = val1 - val0;
+    if (Math.abs(dv) > 1e-6) {
+      if (isOpacity) {
+        var uA = (0 - val0) / dv, uB = (100 - val0) / dv;
+        var pLo = Math.min(uA, uB), pHi = Math.max(uA, uB);
+        if (pLo > loY) loY = pLo;
+        if (pHi < hiY) hiY = pHi;
+      } else if (isScale && !isAudio) {
+        var uZ = (0 - val0) / dv;
+        if (dv > 0) { if (uZ > loY) loY = uZ; }
+        else        { if (uZ < hiY) hiY = uZ; }
+      } else if (isAudio) {
+        if (0 > loY) loY = 0;
+        if (1 < hiY) hiY = 1;
+      }
+    }
+  }
+  if (loY > hiY) { loY = 0; hiY = 1; }
+  return { lo: loY, hi: hiY };
+}
+
+// Least-squares fit of Premiere's 1/6-handle Bezier basis over [u0, u1],
+// projecting control points y0 + a/6 and y1 - b/6 onto [loY, hiY].
+function _ocNatSegFit(curve, u0, u1, loY, hiY) {
+  var N = 48;
+  var du = u1 - u0;
+  if (!(du > 1e-6)) return { a: 0, b: 0, s0: 0, s1: 0, maxErr: 0, worstU: u0 };
+  var y0 = _sampleBezier(u0, curve), y1 = _sampleBezier(u1, curve);
+  var loB = Math.min(loY, y0, y1), hiB = Math.max(hiY, y0, y1);
+  var sxx = 0, sxy = 0, syy = 0, sxr = 0, syr = 0;
+  var ys = [];
+  for (var i = 1; i < N; i++) {
+    var r = i / N;
+    var m = _ocNatUAt(r), om = 1 - m;
+    var c0 = om * om * om + 3 * om * om * m;
+    var c1 = 3 * om * m * m + m * m * m;
+    var ka = 0.5 * om * om * m;
+    var kb = -0.5 * om * m * m;
+    var yt = _sampleBezier(u0 + r * du, curve);
+    ys.push(yt);
+    var rhs = yt - (c0 * y0 + c1 * y1);
+    sxx += ka * ka; sxy += ka * kb; syy += kb * kb;
+    sxr += ka * rhs; syr += kb * rhs;
+  }
+  var det = sxx * syy - sxy * sxy;
+  var a = det > 1e-20 ? (syy * sxr - sxy * syr) / det : (y1 - y0);
+  var b = det > 1e-20 ? (sxx * syr - sxy * sxr) / det : (y1 - y0);
+
+  var aMin = (loB - y0) * 6, aMax = (hiB - y0) * 6;
+  var bMin = (y1 - hiB) * 6, bMax = (y1 - loB) * 6;
+  var clampA = function(v) { return Math.max(aMin, Math.min(aMax, v)); };
+  var clampB = function(v) { return Math.max(bMin, Math.min(bMax, v)); };
+  var ca = clampA(a), cb = clampB(b);
+  if (ca !== a || cb !== b) {
+    var a1 = ca, b1 = syy > 1e-20 ? clampB((syr - sxy * a1) / syy) : clampB(b);
+    var b2 = cb, a2 = sxx > 1e-20 ? clampA((sxr - sxy * b2) / sxx) : clampA(a);
+    var obj = function(aa, bb) { return aa * aa * sxx + 2 * aa * bb * sxy + bb * bb * syy - 2 * (aa * sxr + bb * syr); };
+    if (obj(a1, b1) <= obj(a2, b2)) { a = a1; b = b1; } else { a = a2; b = b2; }
+  }
+
+  var maxErr = 0, worstU = (u0 + u1) * 0.5;
+  for (var j = 1; j < N; j++) {
+    var rj = j / N;
+    var err = Math.abs(ys[j - 1] - _ocNatEvalY(rj, y0, y1, a, b));
+    if (err > maxErr) { maxErr = err; worstU = u0 + rj * du; }
+  }
+  return { a: a, b: b, s0: a / du, s1: b / du, maxErr: maxErr, worstU: worstU };
+}
+
+// Handles mode: 2-keyframe Bezier aiming only (0 keyframes added) using
+// FlexUltimate's 1/6-handle Premiere Bezier least-squares tangent solver.
 function _ocWriteHandlesTarget(tg, curve, stepReq, bSeqId) {
   var label = tg.ref.displayName || ('param ' + tg.ref.propIdx);
   var prop = tg.prop;
@@ -1299,11 +1415,10 @@ function _ocWriteHandlesTarget(tg, curve, stepReq, bSeqId) {
   var isOpacity = !isCompound && /opacity/i.test(label);
   var isScale = !isCompound && /scale/i.test(label);
 
-  var eps = 1 / 64;
-  var s0 = (_sampleBezier(eps, curve) - 0) / eps;
-  var s1 = (1 - _sampleBezier(1 - eps, curve)) / eps;
-  if (!isFinite(s0)) s0 = 0;
-  if (!isFinite(s1)) s1 = 0;
+  var bounds = _ocNatBounds(curve, val0, val1, isCompound, isAudio, isOpacity, isScale);
+  var fit = _ocNatSegFit(curve, 0, 1, bounds.lo, bounds.hi);
+  var s0 = isFinite(fit.s0) ? fit.s0 : 0;
+  var s1 = isFinite(fit.s1) ? fit.s1 : 0;
 
   var kfSecs = tg.kfSecs || [];
   var prevGap = 1e9, nextGap = 1e9;
@@ -1313,19 +1428,18 @@ function _ocWriteHandlesTarget(tg, curve, stepReq, bSeqId) {
     if (ks > t1 + 0.00015 && (ks - t1) < nextGap) nextGap = ks - t1;
   }
 
-  var maxInner = dt * 0.4;
-  var h0 = Math.min(maxInner, prevGap * 0.45);
-  var h1 = Math.min(maxInner, nextGap * 0.45);
+  var maxInner = dt * 0.25;
+  var h0 = Math.min(maxInner, prevGap * 0.4);
+  var h1 = Math.min(maxInner, nextGap * 0.4);
   if (h0 < 0.002) h0 = Math.min(maxInner, 0.002);
   if (h1 < 0.002) h1 = Math.min(maxInner, 0.002);
 
   var helpers = [];
   if (isCompound) {
-    // Keep normalized helper excursion <= 0.45 so interior helpers never fold back in space
     if (Math.abs(s0) > 1e-6) h0 = Math.min(h0, (0.45 * dt) / Math.abs(s0));
     if (Math.abs(s1) > 1e-6) h1 = Math.min(h1, (0.45 * dt) / Math.abs(s1));
-    if (h0 < 0.001) h0 = Math.min(maxInner, 0.001);
-    if (h1 < 0.001) h1 = Math.min(maxInner, 0.001);
+    if (h0 < 0.002) h0 = Math.min(maxInner, 0.002);
+    if (h1 < 0.002) h1 = Math.min(maxInner, 0.002);
 
     var path = _ocSamplePath(prop, t0, t1, val0, val1, tg.frames);
     var _cVal = function(u) {
@@ -1337,49 +1451,49 @@ function _ocWriteHandlesTarget(tg, curve, stepReq, bSeqId) {
     var u1L = 1 - s1 * (h1 / dt);
     var u1R = 1 + s1 * (h1 / dt);
 
-    if (t0 - h0 >= 0) helpers.push({ t: t0 - h0, v: _cVal(u0L) });
+    if (prevGap < 1e8 && t0 - h0 >= 0) helpers.push({ t: t0 - h0, v: _cVal(u0L) });
     helpers.push({ t: t0 + h0, v: _cVal(u0R) });
     helpers.push({ t: t1 - h1, v: _cVal(u1L) });
-    helpers.push({ t: t1 + h1, v: _cVal(u1R) });
+    if (nextGap < 1e8) helpers.push({ t: t1 + h1, v: _cVal(u1R) });
   } else {
     var dv = val1 - val0;
     var m0 = s0 * (dv / dt);
     var m1 = s1 * (dv / dt);
 
-    if (isOpacity) {
-      if (Math.abs(m0) > 1e-6) {
+    // Keep symmetric helper chords un-clamped when a neighbor exists
+    if (prevGap < 1e8) {
+      if (isOpacity && Math.abs(m0) > 1e-6) {
         var room0 = Math.min(val0, 100 - val0);
         if (room0 > 0.05) h0 = Math.min(h0, (room0 * 0.9) / Math.abs(m0));
+      } else if (isScale && !isAudio && m0 > 1e-6 && val0 > 0.05) {
+        h0 = Math.min(h0, (val0 * 0.9) / m0);
       }
-      if (Math.abs(m1) > 1e-6) {
+    }
+    if (nextGap < 1e8) {
+      if (isOpacity && Math.abs(m1) > 1e-6) {
         var room1 = Math.min(val1, 100 - val1);
         if (room1 > 0.05) h1 = Math.min(h1, (room1 * 0.9) / Math.abs(m1));
+      } else if (isScale && !isAudio && m1 < -1e-6 && val1 > 0.05) {
+        h1 = Math.min(h1, (val1 * 0.9) / (-m1));
       }
-    } else if (isScale && !isAudio) {
-      if (m0 > 1e-6 && val0 > 0.05) h0 = Math.min(h0, (val0 * 0.9) / m0);
-      if (m1 < -1e-6 && val1 > 0.05) h1 = Math.min(h1, (val1 * 0.9) / (-m1));
     }
-    if (h0 < 0.001) h0 = Math.min(maxInner, 0.001);
-    if (h1 < 0.001) h1 = Math.min(maxInner, 0.001);
+    if (h0 < 0.002) h0 = Math.min(maxInner, 0.002);
+    if (h1 < 0.002) h1 = Math.min(maxInner, 0.002);
 
-    var v0L = val0 - m0 * h0;
-    var v0R = val0 + m0 * h0;
-    var v1L = val1 - m1 * h1;
-    var v1R = val1 + m1 * h1;
-    if (isOpacity) {
-      v0L = Math.max(0, Math.min(100, v0L));
-      v0R = Math.max(0, Math.min(100, v0R));
-      v1L = Math.max(0, Math.min(100, v1L));
-      v1R = Math.max(0, Math.min(100, v1R));
-    } else if (isScale && !isAudio) {
-      if (v0L < 0) v0L = 0;
-      if (v0R < 0) v0R = 0;
-      if (v1L < 0) v1L = 0;
-      if (v1R < 0) v1R = 0;
-    }
+    var _clamp1D = function(v) {
+      if (isOpacity) return Math.max(0, Math.min(100, v));
+      if (isScale && !isAudio && v < 0) return 0;
+      return v;
+    };
+    var v0L = _clamp1D(val0 - m0 * h0);
+    var v0R = _clamp1D(val0 + m0 * h0);
+    var v1L = _clamp1D(val1 - m1 * h1);
+    var v1R = _clamp1D(val1 + m1 * h1);
 
-    var skip0L = (t0 - h0 < 0) || (prevGap > 1e8 && ((isOpacity && ((val0 <= 0.001 && m0 > 0) || (val0 >= 99.999 && m0 < 0))) || (isScale && !isAudio && val0 <= 0.001 && m0 > 0)));
-    var skip1R = (nextGap > 1e8 && ((isOpacity && ((val1 >= 99.999 && m1 > 0) || (val1 <= 0.001 && m1 < 0))) || (isScale && !isAudio && val1 <= 0.001 && m1 < 0)));
+    // Only place an outer helper when a neighbor key exists (to stay symmetric)
+    // and avoids clamping at 0/100 boundaries; otherwise the inner helper sets the exact chord.
+    var skip0L = (t0 - h0 < 0) || (prevGap > 1e8);
+    var skip1R = (nextGap > 1e8);
     if (!skip0L) helpers.push({ t: t0 - h0, v: v0L });
     helpers.push({ t: t0 + h0, v: v0R });
     helpers.push({ t: t1 - h1, v: v1L });
@@ -1480,6 +1594,307 @@ function _ocWriteHandlesTarget(tg, curve, stepReq, bSeqId) {
       displayName: label,
       times: [],
       step: 1,
+      mode: 'handles',
+      curve: curve,
+      seqId: bSeqId
+    }
+  };
+}
+
+function _ocHermiteY(u, u0, y0, m0, u1, y1, m1) {
+  var h = u1 - u0;
+  if (!(h > 1e-9)) return y0;
+  var t = (u - u0) / h;
+  var t2 = t * t, t3 = t2 * t;
+  var h00 = 2 * t3 - 3 * t2 + 1;
+  var h10 = t3 - 2 * t2 + t;
+  var h01 = -2 * t3 + 3 * t2;
+  var h11 = t3 - t2;
+  return h00 * y0 + h10 * h * m0 + h01 * y1 + h11 * h * m1;
+}
+
+function _ocSlopeAt(curve, u) {
+  var eps = 1 / 96;
+  var a = Math.max(0, u - eps), b = Math.min(1, u + eps);
+  var d = b - a;
+  if (!(d > 1e-9)) return 0;
+  var s = (_sampleBezier(b, curve) - _sampleBezier(a, curve)) / d;
+  return isFinite(s) ? s : 0;
+}
+
+// Compute minimal adaptive Bezier anchor positions in [0, 1] for Smart mode
+// using Premiere's 1/6-handle Bezier model. Returns [] when 2-key handles match <= 3%.
+function _ocSmartAnchors(curve, dt, fps, bounds) {
+  var hasPts = !!(curve && curve.pts && curve.pts.length);
+  var minGapU = Math.max((1.5 / (fps || 24)) / dt, 0.025);
+  var loY = bounds.lo, hiY = bounds.hi;
+  var spanY = Math.max(1, hiY - loY);
+
+  if (!hasPts) {
+    var baseFit = _ocNatSegFit(curve, 0, 1, loY, hiY);
+    if (baseFit.maxErr <= 0.03 * spanY) return [];
+  }
+
+  // Seed anchors with 0, 1, multi-point vertices, and local extrema (overshoot/bounce peaks)
+  var N = 48;
+  var ys = [];
+  for (var i = 0; i <= N; i++) ys.push(_sampleBezier(i / N, curve));
+  var anchors = [0, 1];
+  if (hasPts) {
+    for (var pi = 0; pi < curve.pts.length; pi++) {
+      var px = curve.pts[pi].x;
+      if (px > minGapU && px < 1 - minGapU) anchors.push(px);
+    }
+  }
+  for (var k = 1; k < N; k++) {
+    var d1 = ys[k] - ys[k - 1];
+    var d2 = ys[k + 1] - ys[k];
+    if ((d1 > 1e-4 && d2 < -1e-4) || (d1 < -1e-4 && d2 > 1e-4)) {
+      var ux = k / N;
+      if (ux > minGapU && ux < 1 - minGapU) anchors.push(ux);
+    }
+  }
+
+  function _sortDedupe(arr) {
+    arr.sort(function(a, b) { return a - b; });
+    var out = [arr[0]];
+    for (var ii = 1; ii < arr.length; ii++) {
+      if (ii === arr.length - 1) {
+        if (arr[ii] - out[out.length - 1] < minGapU && out.length > 1) out.pop();
+        out.push(arr[ii]);
+      } else if (arr[ii] - out[out.length - 1] >= minGapU && (1 - arr[ii]) >= minGapU) {
+        out.push(arr[ii]);
+      }
+    }
+    return out;
+  }
+
+  anchors = _sortDedupe(anchors);
+
+  // Adaptive refinement (up to 4 interior keys like FlexUltimate): split worst 1/6-Bezier segment
+  var MAX_ANCHORS = hasPts ? 8 : 6;
+  for (var iter = 0; iter < 6 && anchors.length < MAX_ANCHORS; iter++) {
+    var worstU = -1, worstErr = 0.024 * spanY;
+    for (var sIdx = 0; sIdx < anchors.length - 1; sIdx++) {
+      var ua = anchors[sIdx], ub = anchors[sIdx + 1];
+      if (ub - ua < minGapU * 2.1) continue;
+      var segFit = _ocNatSegFit(curve, ua, ub, loY, hiY);
+      if (segFit.maxErr > worstErr) {
+        worstErr = segFit.maxErr;
+        worstU = Math.max(ua + minGapU * 1.01, Math.min(ub - minGapU * 1.01, segFit.worstU));
+      }
+    }
+    if (worstU < 0) break;
+    anchors.push(worstU);
+    anchors = _sortDedupe(anchors);
+  }
+
+  var interior = [];
+  for (var ai = 1; ai < anchors.length - 1; ai++) interior.push(anchors[ai]);
+  return interior;
+}
+
+// FlexUltimate SMART mode: shapes 2-key handles when Match >= 97%, otherwise
+// adds the minimal adaptive set of Bezier keyframes with 1/6-Bezier aimed handles.
+function _ocWriteSmartTarget(tg, curve, stepReq, bSeqId) {
+  var label = tg.ref.displayName || ('param ' + tg.ref.propIdx);
+  var dt = tg.kf1 - tg.kf0;
+  if (!(dt > 0.0002)) {
+    return { count: 0, err: label + ': keyframes are too close for Smart mode', info: null };
+  }
+  var isCompound = !!tg.isCompound;
+  var isAudio = !!tg.ref.isAudio;
+  var isOpacity = !isCompound && /opacity/i.test(label);
+  var isScale = !isCompound && /scale/i.test(label);
+  var bounds = _ocNatBounds(curve, tg.val0, tg.val1, isCompound, isAudio, isOpacity, isScale);
+
+  var interiorU = _ocSmartAnchors(curve, dt, tg.fps || 24, bounds);
+  if (interiorU.length === 0) {
+    var pureRes = _ocWriteHandlesTarget(tg, curve, stepReq, bSeqId);
+    if (pureRes) pureRes.smartKeysAdded = 0;
+    return pureRes;
+  }
+
+  var prop = tg.prop;
+  var t0 = tg.kf0, t1 = tg.kf1;
+  var val0 = tg.val0, val1 = tg.val1;
+  var path = isCompound ? _ocSamplePath(prop, t0, t1, val0, val1, tg.frames) : null;
+
+  function _evalVal(u) {
+    var y = _sampleBezier(u, curve);
+    if (isCompound) {
+      if (path) return _ocPathAt(path, y);
+      return [val0[0] + (val1[0] - val0[0]) * y, val0[1] + (val1[1] - val0[1]) * y];
+    }
+    var v = val0 + (val1 - val0) * (isAudio ? Math.max(0, Math.min(1, y)) : y);
+    if (isOpacity) v = Math.max(0, Math.min(100, v));
+    else if (isScale && !isAudio && v < 0) v = 0;
+    return v;
+  }
+
+  function _evalAtLinear(u, sSlope, hFrac) {
+    var y = _sampleBezier(u, curve) + sSlope * hFrac;
+    if (isCompound) {
+      if (path) return _ocPathAt(path, y);
+      return [val0[0] + (val1[0] - val0[0]) * y, val0[1] + (val1[1] - val0[1]) * y];
+    }
+    var v = val0 + (val1 - val0) * (isAudio ? Math.max(0, Math.min(1, y)) : y);
+    if (isOpacity) v = Math.max(0, Math.min(100, v));
+    else if (isScale && !isAudio && v < 0) v = 0;
+    return v;
+  }
+
+  var allU = [0];
+  for (var ii = 0; ii < interiorU.length; ii++) allU.push(interiorU[ii]);
+  allU.push(1);
+
+  var kfSecs = tg.kfSecs || [];
+  var prevGap = 1e9, nextGap = 1e9;
+  for (var ki = 0; ki < kfSecs.length; ki++) {
+    var ks = kfSecs[ki];
+    if (ks < t0 - 0.00015 && (t0 - ks) < prevGap) prevGap = t0 - ks;
+    if (ks > t1 + 0.00015 && (ks - t1) < nextGap) nextGap = ks - t1;
+  }
+
+  var addedSmart = [];
+  var addedHelpers = [];
+  var err = null;
+
+  try {
+    // 1. Place the minimal Smart keyframes
+    for (var si = 1; si < allU.length - 1; si++) {
+      var st = t0 + allU[si] * dt;
+      var sv = _evalVal(allU[si]);
+      prop.addKey(st);
+      prop.setValueAtKey(st, sv, false);
+      addedSmart.push(st);
+    }
+
+    // Fit each Smart segment with Premiere's 1/6-Bezier basis for exact tangents
+    var segFits = [];
+    for (var sf = 0; sf < allU.length - 1; sf++) {
+      segFits.push(_ocNatSegFit(curve, allU[sf], allU[sf + 1], bounds.lo, bounds.hi));
+    }
+
+    // 2. Place tiny temporary helper neighbors around every anchor to aim Bezier tangents
+    for (var ai = 0; ai < allU.length; ai++) {
+      var uCur = allU[ai];
+      var tCur = t0 + uCur * dt;
+      var gapL = (ai === 0) ? prevGap : (uCur - allU[ai - 1]) * dt;
+      var gapR = (ai === allU.length - 1) ? nextGap : (allU[ai + 1] - uCur) * dt;
+      var h = Math.max(0.002, Math.min(gapL * 0.25, gapR * 0.25, dt * 0.15));
+      var hFrac = h / dt;
+
+      var sAnchor = (ai === 0)
+        ? segFits[0].s0
+        : (ai === allU.length - 1)
+          ? segFits[segFits.length - 1].s1
+          : 0.5 * (segFits[ai - 1].s1 + segFits[ai].s0);
+      var sL = sAnchor;
+      var sR = sAnchor;
+      if (ai > 0 && gapL > h * 1.4 && (tCur - h >= 0)) {
+        try {
+          var tL = tCur - h;
+          prop.addKey(tL);
+          prop.setValueAtKey(tL, _evalAtLinear(uCur, -sL, hFrac), false);
+          addedHelpers.push(tL);
+        } catch(eHL) {}
+      }
+      if (ai < allU.length - 1 && gapR > h * 1.4) {
+        try {
+          var tR = tCur + h;
+          prop.addKey(tR);
+          prop.setValueAtKey(tR, _evalAtLinear(uCur, sR, hFrac), false);
+          addedHelpers.push(tR);
+        } catch(eHR) {}
+      }
+    }
+
+    // 3. Linear (0) -> Bezier (5) across all keys + helpers
+    var workTimes = [t0, t1];
+    for (var wi = 0; wi < addedSmart.length; wi++) workTimes.push(addedSmart[wi]);
+    for (var wj = 0; wj < addedHelpers.length; wj++) workTimes.push(addedHelpers[wj]);
+    workTimes.sort(function(a, b) { return a - b; });
+
+    var live1 = prop.getKeys();
+    for (var p1 = 0; p1 < workTimes.length; p1++) {
+      var k1 = _ocFindKeyObj(live1, workTimes[p1]);
+      if (k1) _ocSetInterp(prop, k1, 0, false);
+    }
+    var live2 = prop.getKeys() || live1;
+    for (var p2 = 0; p2 < workTimes.length; p2++) {
+      var k2 = _ocFindKeyObj(live2, workTimes[p2]);
+      if (k2) _ocSetInterp(prop, k2, 5, false);
+    }
+  } catch(eMain) {
+    err = label + ': ' + (eMain.message || String(eMain));
+  } finally {
+    if (addedHelpers.length) {
+      try {
+        for (var sweep = 0; sweep < 2; sweep++) {
+          var afterKeys = prop.getKeys();
+          var toDel = [];
+          for (var ak = 0; afterKeys && ak < afterKeys.length; ak++) {
+            var as = afterKeys[ak].seconds;
+            if (Math.abs(as - t0) < 0.0002 || Math.abs(as - t1) < 0.0002) continue;
+            var isSmart = false;
+            for (var sk = 0; sk < addedSmart.length; sk++) {
+              if (Math.abs(as - addedSmart[sk]) < 0.00015) { isSmart = true; break; }
+            }
+            if (isSmart) continue;
+            for (var hi = 0; hi < addedHelpers.length; hi++) {
+              if (Math.abs(as - addedHelpers[hi]) < 0.00015) { toDel.push(as); break; }
+            }
+          }
+          if (!toDel.length) break;
+          for (var dr = toDel.length - 1; dr >= 0; dr--) {
+            try { prop.removeKey(toDel[dr], false); } catch(eRem) {}
+          }
+        }
+      } catch(eClean) {}
+    }
+    try {
+      var finalKeys = prop.getKeys();
+      var kEnd = _ocFindKeyObj(finalKeys, t1) || _ocFindKeyObj(finalKeys, t0);
+      if (kEnd) _ocSetInterp(prop, kEnd, 5, true);
+    } catch(eUi) {}
+  }
+
+  if (err) return { count: 0, err: err, info: null };
+
+  var bClip = tg.loc.clip;
+  var bClipName = ''; try { bClipName = bClip.name; } catch(e) {}
+  var bNodeId = '';   try { bNodeId = String(bClip.nodeId || ''); } catch(e) {}
+  var extraCount = addedSmart.length;
+  var smartMaxGap = 1;
+  for (var gi = 1; gi < allU.length; gi++) {
+    var gFrames = Math.round((allU[gi] - allU[gi - 1]) * tg.frames);
+    if (gFrames > smartMaxGap) smartMaxGap = gFrames;
+  }
+  return {
+    count: extraCount + 2,
+    err: null,
+    isHandles: extraCount === 0,
+    smartKeysAdded: extraCount,
+    info: {
+      id: ++_ocBakeSeq,
+      isHandles: extraCount === 0,
+      mode: 'smart',
+      fps: tg.fps,
+      kf0Time: t0,
+      kf1Time: t1,
+      trackIdx: tg.loc.trackIdx,
+      clipIdx: tg.loc.clipIdx,
+      isAudio: isAudio,
+      compIdx: tg.ref.compIdx,
+      propIdx: tg.ref.propIdx,
+      clipName: bClipName,
+      clipStart: tg.clipStart,
+      matchName: tg.matchName,
+      nodeId: bNodeId,
+      displayName: label,
+      times: addedSmart,
+      step: extraCount > 0 ? (smartMaxGap + 1) : 1,
       curve: curve,
       seqId: bSeqId
     }
@@ -1493,13 +1908,14 @@ function bakeKeyframes(argsJSON) {
     var curve = args.curve;
     // Keyframe spacing from the panel's Settings (1, 2 or 4 frames)
     var stepReq = Math.max(1, parseInt(args.step, 10) || 1);
-    var useHandles = (args.mode === 'handles');
+    var applyMode = (args.mode === 'handles' || args.mode === 'smart') ? args.mode : 'bake';
     var bSeqId = '';
 
     var project = app.project;
     var sequence = project.activeSequence;
     if (!sequence) return _jsonStringify({ success: false, error: 'No active sequence' });
     var totalActions = 0;
+    var smartKeysAdded = 0;
     var firstErr = null;
     var undoInfo = [];
     var bakedKeys = [];  // keys actually written, so the panel only turns those green
@@ -1568,22 +1984,22 @@ function bakeKeyframes(argsJSON) {
     // an After Effects API), so only use it if present. Undo is handled by the
     // panel's own undo button (_undoStack) regardless.
     var _hasUndoGroup = (typeof app.beginUndoGroup === 'function' && typeof app.endUndoGroup === 'function');
-    if (_hasUndoGroup) app.beginUndoGroup(useHandles ? 'OpenCurve handles' : 'OpenCurve bake');
+    if (_hasUndoGroup) app.beginUndoGroup(applyMode === 'handles' ? 'OpenCurve handles' : (applyMode === 'smart' ? 'OpenCurve smart' : 'OpenCurve bake'));
     try {
       for (var pi = 0; pi < targets.length; pi++) {
-        var w = useHandles
+        var w = (applyMode === 'handles')
           ? _ocWriteHandlesTarget(targets[pi], curve, stepReq, bSeqId)
-          : _ocWriteTarget(targets[pi], curve, stepReq, bSeqId);
+          : (applyMode === 'smart')
+            ? _ocWriteSmartTarget(targets[pi], curve, stepReq, bSeqId)
+            : _ocWriteTarget(targets[pi], curve, stepReq, bSeqId);
         totalActions += w.count;
+        if (w.smartKeysAdded) smartKeysAdded += w.smartKeysAdded;
         if (w.err && !firstErr) firstErr = w.err;
         if (w.info) {
           undoInfo.push(w.info);
-          if (w.isHandles) {
-            handledKeys.push(targets[pi].ref.key);
-          } else {
-            bakedKeys.push(targets[pi].ref.key);
-            bakedIds[targets[pi].ref.key] = w.info.id;
-          }
+          bakedKeys.push(targets[pi].ref.key);
+          bakedIds[targets[pi].ref.key] = w.info.id;
+          if (w.isHandles) handledKeys.push(targets[pi].ref.key);
         }
       }
     } finally {
@@ -1599,13 +2015,13 @@ function bakeKeyframes(argsJSON) {
     }
 
     for (var di = 0; di < undoInfo.length; di++) {
-      if (!undoInfo[di].isHandles) _ocDropDormant(undoInfo[di]);
+      _ocDropDormant(undoInfo[di]);
     }
     _undoStack.push(undoInfo);
     var warn = firstErr || (changed ? changed + ' of the selected properties changed and were skipped' : null);
     // bakedIds: each baked property's new record id, so the panel's row Undo /
     // Load Curve / Replace work at once instead of after the next scan
-    return _jsonStringify({ success: true, actions: totalActions, warning: warn, baked: bakedKeys, handled: handledKeys, bakedIds: bakedIds });
+    return _jsonStringify({ success: true, actions: totalActions, smartKeysAdded: smartKeysAdded, bakeMode: applyMode, warning: warn, baked: bakedKeys, handled: handledKeys, bakedIds: bakedIds });
   } catch(err) {
     return _jsonStringify({ success: false, error: err.message || String(err) });
   }
@@ -1628,7 +2044,7 @@ function exportBakeRecords() {
     for (var bi = _undoStack.length - 1; bi >= 0 && n < _OC_RECORDS_MAX; bi--) {
       var filt = [];
       for (var bj2 = 0; bj2 < _undoStack[bi].length; bj2++) {
-        if (!_undoStack[bi][bj2].isHandles) filt.push(_undoStack[bi][bj2]);
+        filt.push(_undoStack[bi][bj2]);
       }
       if (filt.length) { out.unshift(filt); n += filt.length; }
     }
@@ -1714,7 +2130,7 @@ function _ocUndoInfo(sequence, info) {
       var resetCnt = 0;
       if (k0Obj) { try { _ocSetInterp(prop, k0Obj, 0, !k1Obj); resetCnt++; } catch(e1) {} }
       if (k1Obj) { try { _ocSetInterp(prop, k1Obj, 0, true); resetCnt++; } catch(e2) {} }
-      return { removed: resetCnt, skipped: 0, clip: clip, prop: prop };
+      return { removed: resetCnt, handlesReset: resetCnt, skipped: 0, clip: clip, prop: prop };
     }
     if (liveKeys && !_ocBakeAlive(info, liveSecs)) return { removed: 0, skipped: 0 };
 
@@ -1746,13 +2162,23 @@ function _ocUndoInfo(sequence, info) {
     // repaints on commit). setValueAtKey's updateUI flag is the documented
     // repaint trigger, so re-set the pair's first keyframe with its own value.
     if (removed > 0) {
-      try {
-        var kf0 = info.kf0Time, k0 = -1;
-        for (var ki = 0; ki < liveSecs.length; ki++) {
-          if (Math.abs(liveSecs[ki] - kf0) < 0.0001) { k0 = ki; break; }
-        }
-        if (k0 >= 0) prop.setValueAtKey(liveSecs[k0], prop.getValueAtKey(liveSecs[k0]), 1);
-      } catch(e) {}
+      if (info.mode === 'smart') {
+        try {
+          var keysAfter = prop.getKeys();
+          var sk0 = _ocFindKeyObj(keysAfter, info.kf0Time);
+          var sk1 = _ocFindKeyObj(keysAfter, info.kf1Time);
+          if (sk0) _ocSetInterp(prop, sk0, 0, !sk1);
+          if (sk1) _ocSetInterp(prop, sk1, 0, true);
+        } catch(eSr) {}
+      } else {
+        try {
+          var kf0 = info.kf0Time, k0 = -1;
+          for (var ki = 0; ki < liveSecs.length; ki++) {
+            if (Math.abs(liveSecs[ki] - kf0) < 0.0001) { k0 = ki; break; }
+          }
+          if (k0 >= 0) prop.setValueAtKey(liveSecs[k0], prop.getValueAtKey(liveSecs[k0]), 1);
+        } catch(e) {}
+      }
     }
   } catch(e) { return { removed: removed, skipped: 1 }; }
   // The clip and property it worked on, for a rebake on the same pair (_ocRebake)
@@ -1768,7 +2194,8 @@ function _ocPrevOk(p) { return !!p && typeof p === 'object' && !!p.curve && type
 function _ocSnap(info) {
   if (!info || !info.curve) return null;
   var src = _ocPrevOk(info.prev) ? _jsonParse(_jsonStringify(info.prev)) : null;
-  var snap = { curve: info.curve, step: info.step || 1, prev: src };
+  var mode = info.mode || (info.isHandles ? 'handles' : 'bake');
+  var snap = { curve: info.curve, step: info.step || 1, mode: mode, prev: src };
   var p = snap, d = 1;
   while (p.prev) { if (d >= _OC_PREV_DEPTH) { p.prev = null; break; } p = p.prev; d++; }
   return snap;
@@ -1776,16 +2203,17 @@ function _ocSnap(info) {
 // Write `curve` on the pair a record covered, once its own keyframes are gone
 // (the two original keyframes are never removed). `hit` is what _ocUndoInfo
 // returned: the clip and property. Works wherever the playhead is. Returns
-// _ocWriteTarget's answer with `prev` set on the new record, or null when the
+// the writer's answer with `prev` set on the new record, or null when the
 // pair can't be found any more.
-function _ocRebake(info, hit, curve, stepReq, prev) {
+function _ocRebake(info, hit, curve, stepReq, prev, modeOverride) {
   if (!hit || !hit.prop || !hit.clip) return null;
   var prop = hit.prop, clip = hit.clip;
   var keys = null;
   try { keys = prop.getKeys(); } catch(e) { return null; }
-  var k0 = null, k1 = null;
+  var k0 = null, k1 = null, kfSecsNow = [];
   for (var i = 0; keys && i < keys.length; i++) {
     var t = keys[i].seconds;
+    kfSecsNow.push(t);
     if (k0 === null && Math.abs(t - info.kf0Time) < 0.0001) k0 = t;
     if (k1 === null && Math.abs(t - info.kf1Time) < 0.0001) k1 = t;
   }
@@ -1803,9 +2231,17 @@ function _ocRebake(info, hit, curve, stepReq, prev) {
     val0: isCompound ? [v0[0], v0[1]] : v0, val1: isCompound ? [v1[0], v1[1]] : v1, isCompound: isCompound,
     ref: { displayName: info.displayName, propIdx: info.propIdx, compIdx: info.compIdx, isAudio: !!info.isAudio },
     loc: { clip: clip, trackIdx: info.trackIdx, clipIdx: info.clipIdx },
-    matchName: info.matchName, clipStart: cStart,
+    matchName: info.matchName, clipStart: cStart, kfSecs: kfSecsNow,
   };
-  var w = _ocWriteTarget(tg, curve, Math.max(1, parseInt(stepReq, 10) || 1), info.seqId || '');
+  var targetMode = (modeOverride === 'handles' || modeOverride === 'smart' || modeOverride === 'bake')
+    ? modeOverride
+    : (info.mode || (info.isHandles ? 'handles' : 'bake'));
+  var stepVal = Math.max(1, parseInt(stepReq, 10) || 1);
+  var w = (targetMode === 'handles')
+    ? _ocWriteHandlesTarget(tg, curve, stepVal, info.seqId || '')
+    : (targetMode === 'smart')
+      ? _ocWriteSmartTarget(tg, curve, stepVal, info.seqId || '')
+      : _ocWriteTarget(tg, curve, stepVal, info.seqId || '');
   if (w.info) w.info.prev = prev || null;
   return w;
 }
@@ -1813,23 +2249,25 @@ function _ocRebake(info, hit, curve, stepReq, prev) {
 // record or null.
 function _ocRestorePrev(info, hit) {
   if (!_ocPrevOk(info.prev)) return null;
-  var w = _ocRebake(info, hit, info.prev.curve, info.prev.step || 1, info.prev.prev || null);
+  var prevMode = info.prev.mode || 'bake';
+  var w = _ocRebake(info, hit, info.prev.curve, info.prev.step || 1, info.prev.prev || null, prevMode);
   return (w && w.info) ? w.info : null;
 }
 
 // Row Replace button: swap the given bake records (ids from detectContext's
-// bakeIds) for `curve` on the same keyframe pairs, at the panel's keyframe
-// spacing. The new records form one batch, so the panel-wide Undo reverts the
-// whole replace in one press and gets the old curves back. If a new curve
-// can't be written, the old one is put back.
+// bakeIds) for `curve` on the same keyframe pairs, in the requested mode
+// (or the record's own mode). The new records form one batch, so the panel-wide
+// Undo reverts the whole replace in one press and gets the old curves back. If
+// a new curve can't be written, the old one is put back.
 function replaceBake(argsJSON) {
   try {
     var args = _jsonParse(argsJSON);
     var ids = args.ids || [];
     var stepReq = Math.max(1, parseInt(args.step, 10) || 1);
+    var reqMode = (args.mode === 'handles' || args.mode === 'smart' || args.mode === 'bake') ? args.mode : null;
     var sequence = app.project.activeSequence;
     if (!sequence) return _jsonStringify({ success: false, error: 'No active sequence' });
-    var batch = [], replaced = 0, skipped = 0, gone = 0, failed = 0;
+    var batch = [], newIds = [], replaced = 0, skipped = 0, gone = 0, failed = 0;
     for (var i = 0; i < ids.length; i++) {
       var loc = _ocFindBake(parseInt(ids[i], 10));
       if (!loc) continue;
@@ -1838,10 +2276,10 @@ function replaceBake(argsJSON) {
       if (r.skipped) { skipped++; continue; }                         // clip moved or changed: keep it
       loc.batch.splice(loc.index, 1);
       if (r.removed === 0) { gone++; continue; }                      // undone outside the panel: drop it
-      var w = _ocRebake(info, r, args.curve, stepReq, _ocSnap(info));
-      if (w && w.info) { batch.push(w.info); replaced++; continue; }
+      var w = _ocRebake(info, r, args.curve, stepReq, _ocSnap(info), reqMode);
+      if (w && w.info) { batch.push(w.info); newIds.push(w.info.id); replaced++; continue; }
       failed++;
-      var back = _ocRebake(info, r, info.curve, info.step || 1, info.prev || null);
+      var back = _ocRebake(info, r, info.curve, info.step || 1, info.prev || null, info.mode || (info.isHandles ? 'handles' : 'bake'));
       if (back && back.info) loc.batch.splice(loc.index, 0, back.info);
     }
     if (batch.length) _undoStack.push(batch);
@@ -1854,7 +2292,7 @@ function replaceBake(argsJSON) {
       return _jsonStringify({ success: false, error: why, remaining: _ocSessionBatches() });
     }
     var warn = (failed || skipped) ? ((failed + skipped) + ' of the bakes could not be replaced') : null;
-    return _jsonStringify({ success: true, replaced: replaced, warning: warn, remaining: _ocSessionBatches() });
+    return _jsonStringify({ success: true, replaced: replaced, newIds: newIds, mode: reqMode, warning: warn, remaining: _ocSessionBatches() });
   } catch(err) {
     _ocCacheKey = null; _ocParamCache = null;
     return _jsonStringify({ success: false, error: err.message || String(err) });
@@ -1939,6 +2377,15 @@ function _ocBakeAlive(info, kfSecs) {
   if (typeof info.kf0Time === 'number' && !_ocHasTime(kfSecs, info.kf0Time)) return false;
   if (typeof info.kf1Time === 'number' && !_ocHasTime(kfSecs, info.kf1Time)) return false;
   var times = info.times, n = 0;
+  if (!times || times.length === 0) {
+    if (info.isHandles) {
+      for (var k = 0; k < kfSecs.length; k++) {
+        if (kfSecs[k] > info.kf0Time + 0.00015 && kfSecs[k] < info.kf1Time - 0.00015) return false;
+      }
+      return true;
+    }
+    return false;
+  }
   if (_ocSortedAsc(kfSecs) && _ocSortedAsc(times)) {
     n = _ocCountShared(kfSecs, times);
   } else {
@@ -2051,7 +2498,7 @@ function undoBakeParam(idsStr) {
   try {
     var ids = String(idsStr).split(',');
     var sequence = app.project.activeSequence;
-    var removed = 0, skipped = 0, found = 0, restored = 0, restoreFailed = 0;
+    var removed = 0, handlesReset = 0, skipped = 0, found = 0, restored = 0, restoreFailed = 0;
 
     var _hasUndoGroup = (typeof app.beginUndoGroup === 'function' && typeof app.endUndoGroup === 'function');
     if (_hasUndoGroup) app.beginUndoGroup('OpenCurve undo bake');
@@ -2063,6 +2510,7 @@ function undoBakeParam(idsStr) {
         var info = loc.batch[loc.index];
         var r = _ocUndoInfo(sequence, info);
         removed += r.removed; skipped += r.skipped;
+        if (r.handlesReset) handlesReset += r.handlesReset;
         // Keep the record if the clip moved, so the user can reselect and retry
         if (r.skipped === 0) loc.batch.splice(loc.index, 1);
         // Undoing a Replace: the bake it replaced goes back in the same place
@@ -2088,7 +2536,7 @@ function undoBakeParam(idsStr) {
         : 'Nothing to undo: those keyframes are already gone';
       return _jsonStringify({ success: false, error: why, remaining: _ocSessionBatches() });
     }
-    return _jsonStringify({ success: true, removed: removed, skipped: skipped, restored: restored, restoreFailed: restoreFailed,
+    return _jsonStringify({ success: true, removed: removed, handlesOnly: (removed > 0 && handlesReset === removed), skipped: skipped, restored: restored, restoreFailed: restoreFailed,
                             remaining: _ocSessionBatches() });
   } catch(err) {
     return _jsonStringify({ success: false, error: err.message || String(err) });
@@ -2125,6 +2573,7 @@ function undoBake() {
     var batch = _undoStack.splice(bIdx, 1)[0];
     var sequence = app.project.activeSequence;
     var removed = 0;
+    var handlesReset = 0;
     var skipped = 0;
     var kept = []; // records whose clip could not be found: keep them for a retry
     var back = []; // bakes a Replace had taken the place of, written back
@@ -2136,6 +2585,7 @@ function undoBake() {
       for (var i = 0; i < batch.length; i++) {
         var r = _ocUndoInfo(sequence, batch[i]);
         removed += r.removed; skipped += r.skipped;
+        if (r.handlesReset) handlesReset += r.handlesReset;
         // undoBakeParam keeps a skipped record for the same reason: dropping it
         // strands keyframes that are still on the clip with no record to undo
         // them, so the row loses its green state and its undo button for good.
@@ -2169,7 +2619,7 @@ function undoBake() {
     // undoes them
     if (back.length) _undoStack.push(back);
 
-    return _jsonStringify({ success: true, removed: removed, skipped: skipped, restored: back.length, restoreFailed: restoreFailed,
+    return _jsonStringify({ success: true, removed: removed, handlesOnly: (removed > 0 && handlesReset === removed), skipped: skipped, restored: back.length, restoreFailed: restoreFailed,
                             remaining: _ocSessionBatches() });
   } catch(err) {
     return _jsonStringify({ success: false, error: err.message || String(err) });

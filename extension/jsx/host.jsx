@@ -5969,7 +5969,44 @@
         }
     }
 
-    function reverbCut(cutFrames, echoSeconds) {
+    function rvJstr(v) {
+        if (v === null || v === undefined) return "null";
+        if (typeof v === "number") return isFinite(v) ? String(v) : "null";
+        if (typeof v === "boolean") return v ? "true" : "false";
+        if (typeof v === "string") {
+            return '"' + v.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r/g, "\\r").replace(/\n/g, "\\n").replace(/\t/g, "\\t") + '"';
+        }
+        if (v instanceof Array) {
+            var arr = [];
+            for (var i = 0; i < v.length; i++) arr.push(rvJstr(v[i]));
+            return "[" + arr.join(",") + "]";
+        }
+        var obj = [];
+        for (var k in v) {
+            if (v.hasOwnProperty(k)) obj.push(rvJstr(String(k)) + ":" + rvJstr(v[k]));
+        }
+        return "{" + obj.join(",") + "}";
+    }
+
+    function audioTrackMap(sequence) {
+        var map = {};
+        var aTracks = sequence.audioTracks;
+        var aCount = trackCountOf(aTracks);
+        for (var t = 0; t < aCount; t++) {
+            var tr = aTracks[t];
+            if (!tr || !tr.clips) continue;
+            var cc = 0;
+            try { cc = tr.clips.numItems; } catch (eCc) { cc = 0; }
+            for (var c = 0; c < cc; c++) {
+                var cl = tr.clips[c];
+                var cid = clipNodeId(cl);
+                if (cid) map[cid] = { track: t, clip: cl };
+            }
+        }
+        return map;
+    }
+
+    function readReverbSource() {
         try {
             var project = null;
             try { project = app.project; } catch (eP) { project = null; }
@@ -5979,80 +6016,1106 @@
             try { sequence = project.activeSequence; } catch (eS) { sequence = null; }
             if (!activeSequenceReadable(sequence)) return response(false, "NO_ACTIVE_SEQUENCE", "Open a sequence first.");
 
-            var audioSel = audioItemsOf(selectionItems(sequence));
-            if (!audioSel.length) return response(false, "NO_SELECTION", "Select audio clip(s) first.");
+            var sel = selectionItems(sequence);
+            if (!sel.length) return response(false, "NO_SELECTION", "Select audio clip(s) first.");
 
-            var cFrames = parseInt(cutFrames, 10);
-            if (!isFinite(cFrames) || cFrames < 1) cFrames = 5;
-            var eSecs = parseFloat(echoSeconds);
-            if (!isFinite(eSecs) || eSecs < 0.5) eSecs = 3;
-
-            var fTicks = frameTicksOf(sequence);
-            var cutTicks = Math.round(cFrames * fTicks);
-            var echoTicks = Math.round(eSecs * TICKS_PER_SECOND);
-            var tolerance = fTicks + NEST_TOLERANCE_TICKS;
-
-            try { app.enableQE(); } catch (eQe) {}
-            var qeSeq = typeof qe !== "undefined" && qe ? qe.project.getActiveSequence() : null;
-            if (!qeSeq) return response(false, "QE_UNAVAILABLE", "Premiere QE interface unavailable.");
-
-            var fx = null;
-            try { fx = qe.project.getAudioEffectByName("Studio Reverb"); } catch (eFx1) { fx = null; }
-            if (!fx) {
-                try { fx = qe.project.getAudioEffectByName("Reverb"); } catch (eFx2) { fx = null; }
+            var WIN = false;
+            try { WIN = String($.os).indexOf("Win") >= 0; } catch (eOs) { WIN = true; }
+            function normPath(p) {
+                var s = String(p || "").replace(/\\/g, "/");
+                return WIN ? s.toLowerCase() : s;
             }
-            if (!fx) return response(false, "NO_REVERB_EFFECT", "Studio Reverb effect was not found.");
+            function rndMs(s) { return String(Math.round(Number(s) * 1000)); }
 
-            var map = selectedAudioMap(sequence, audioSel);
-            var applied = 0;
-            for (var id in map) {
-                var ent = map[id];
-                var cl = ent.clip;
-                var cs = ticksOf(cl.start);
-                var ce = ticksOf(cl.end);
-                if (ce - cs <= cutTicks + fTicks) continue;
-
-                var splitTicks = ce - cutTicks;
-                var qeTrk = qeSeq.getAudioTrackAt(ent.trackIndex);
-                if (!qeTrk) continue;
-                try { qeTrk.razor(ticksToTimecode(sequence, splitTicks)); } catch (eRz) {}
-
-                var trDom = sequence.audioTracks[ent.trackIndex];
-                var tailClip = null;
-                var cc = 0;
-                try { cc = trDom.clips.numItems; } catch (eCc) { cc = 0; }
-                for (var c = 0; c < cc; c++) {
-                    var cand = trDom.clips[c];
-                    if (cand && Math.abs(ticksOf(cand.start) - splitTicks) <= tolerance) {
-                        tailClip = cand;
-                        break;
+            var aMap = audioTrackMap(sequence);
+            var candidates = [];
+            var i, j;
+            for (i = 0; i < sel.length; i++) {
+                var item = sel[i];
+                if (!item) continue;
+                var mt = "";
+                try { mt = String(item.mediaType || ""); } catch (eMt) { mt = ""; }
+                if (mt === "Audio") {
+                    candidates.push({ clip: item, fromVideo: false });
+                } else if (mt === "Video") {
+                    var linkedAudio = [];
+                    try {
+                        if (typeof item.getLinkedItems === "function") {
+                            var linked = item.getLinkedItems();
+                            if (linked && linked.numItems) {
+                                for (j = 0; j < linked.numItems; j++) {
+                                    if (linked[j] && String(linked[j].mediaType || "") === "Audio") {
+                                        linkedAudio.push(linked[j]);
+                                    }
+                                }
+                            }
+                        }
+                    } catch (eLnk) {}
+                    if (!linkedAudio.length) {
+                        var vKey = "";
+                        try { vKey = item.projectItem ? projectItemKey(item.projectItem) : ""; } catch (eVk) { vKey = ""; }
+                        var vs = ticksOf(item.start);
+                        var ve = ticksOf(item.end);
+                        var tol = frameTicksOf(sequence) + NEST_TOLERANCE_TICKS;
+                        for (var ak in aMap) {
+                            if (!aMap.hasOwnProperty(ak)) continue;
+                            var ac = aMap[ak].clip;
+                            try {
+                                if (vKey && ac.projectItem && projectItemKey(ac.projectItem) === vKey &&
+                                    Math.abs(ticksOf(ac.start) - vs) <= tol && Math.abs(ticksOf(ac.end) - ve) <= tol) {
+                                    linkedAudio.push(ac);
+                                }
+                            } catch (eAm) {}
+                        }
+                    }
+                    if (linkedAudio.length) {
+                        for (j = 0; j < linkedAudio.length; j++) {
+                            candidates.push({ clip: linkedAudio[j], fromVideo: false });
+                        }
+                    } else {
+                        candidates.push({ clip: item, fromVideo: true });
                     }
                 }
-                if (!tailClip) continue;
+            }
 
+            if (!candidates.length) {
+                return response(false, "NO_SELECTION", "Select audio clip(s) first.");
+            }
+
+            var seenNids = {};
+            var byKey = {};
+            var groups = [];
+            var problems = [];
+
+            for (i = 0; i < candidates.length; i++) {
+                var ent = candidates[i];
+                var cl = ent.clip;
+                var nid = clipNodeId(cl);
+                if (!nid || seenNids[nid]) continue;
+                seenNids[nid] = true;
+
+                var cname = "clip";
+                try { cname = String(cl.name || "clip"); } catch (eNm) {}
+                var pItem = null;
+                try { pItem = cl.projectItem; } catch (ePi) { pItem = null; }
+                if (!pItem) {
+                    problems.push(cname + " has no source media.");
+                    continue;
+                }
+                var isSeq = false;
+                try { isSeq = typeof pItem.isSequence === "function" && pItem.isSequence(); } catch (eSq) { isSeq = false; }
+                if (!isSeq && findSequenceByProjectItem(project, pItem)) isSeq = true;
+                if (isSeq) {
+                    problems.push(cname + " is a nested sequence; open it and select clip(s) inside.");
+                    continue;
+                }
                 try {
-                    var newEnd = new Time();
-                    newEnd.ticks = String(Math.round(splitTicks + cutTicks + echoTicks));
-                    tailClip.end = newEnd;
-                } catch (eExt) {}
+                    if (typeof pItem.isOffline === "function" && pItem.isOffline()) {
+                        problems.push(cname + " is offline.");
+                        continue;
+                    }
+                } catch (eOff) {}
 
-                var qeTail = findQeClipItem(ent.trackIndex, ticksOf(tailClip.start), ticksOf(tailClip.end), qeSeq, true, tolerance);
-                if (qeTail && typeof qeTail.addAudioEffect === "function") {
-                    try {
-                        qeTail.addAudioEffect(fx);
-                        applied++;
-                    } catch (eAdd) {}
+                var mediaPath = "";
+                try { mediaPath = String(pItem.getMediaPath() || ""); } catch (eMp) { mediaPath = ""; }
+                if (!mediaPath) {
+                    problems.push(cname + " has no media file on disk.");
+                    continue;
+                }
+
+                var sp = 1;
+                var rev = false;
+                try { sp = Number(cl.getSpeed()); } catch (eSp) { sp = 1; }
+                try { rev = !!cl.isSpeedReversed(); } catch (eRv) { rev = false; }
+                if (sp < 0) { rev = true; sp = -sp; }
+                if (!isFinite(sp) || sp <= 0) sp = 1;
+
+                var cin = ticksOf(cl.inPoint) / TICKS_PER_SECOND;
+                var cout = ticksOf(cl.outPoint) / TICKS_PER_SECOND;
+                var st = ticksOf(cl.start) / TICKS_PER_SECOND;
+                var en = ticksOf(cl.end) / TICKS_PER_SECOND;
+                if (!isFinite(cin) || !isFinite(cout) || !isFinite(st) || !isFinite(en) || en <= st) continue;
+
+                var trk = ent.fromVideo ? -1 : (aMap[nid] ? aMap[nid].track : -1);
+                var gKey = normPath(mediaPath) + "|" + rndMs(cin) + "|" + rndMs(cout) + "|" + rndMs(st) + "|" + rndMs(en) + "|" + (ent.fromVideo ? "v" : "a");
+                if (byKey[gKey] !== undefined) {
+                    var grp = groups[byKey[gKey]];
+                    if (!ent.fromVideo) grp.ids.push(nid);
+                    if (trk > grp.track) grp.track = trk;
+                    continue;
+                }
+                byKey[gKey] = groups.length;
+                groups.push({
+                    ids: ent.fromVideo ? [] : [nid],
+                    name: cname,
+                    path: mediaPath,
+                    inPoint: cin,
+                    outPoint: cout,
+                    start: st,
+                    end: en,
+                    track: trk,
+                    speed: sp,
+                    reversed: rev,
+                    fromVideo: !!ent.fromVideo
+                });
+            }
+
+            if (!groups.length) {
+                return response(false, "NO_USABLE_CLIPS", problems[0] || "No usable audio clips selected.");
+            }
+            groups.sort(function (a, b) { return a.start - b.start; });
+
+            var projPath = "";
+            var projectDir = "";
+            try { projPath = String(project.path || ""); } catch (ePp) { projPath = ""; }
+            if (projPath) {
+                var pf = new File(projPath);
+                if (pf.parent && pf.parent.exists) projectDir = pf.parent.fsName;
+            }
+
+            return rvJstr({
+                ok: true,
+                code: "OK",
+                data: {
+                    projectDir: projectDir,
+                    clips: groups,
+                    problems: problems
+                }
+            });
+        } catch (e) {
+            return response(false, "UNEXPECTED_ERROR", "Could not read selected clips for Reverb.");
+        }
+    }
+
+    function placeReverbClips(rawPayload) {
+        try {
+            var project = null;
+            try { project = app.project; } catch (eP) { project = null; }
+            if (!project) return response(false, "NO_PROJECT", "Open a project first.");
+
+            var sequence = null;
+            try { sequence = project.activeSequence; } catch (eS) { sequence = null; }
+            if (!activeSequenceReadable(sequence)) return response(false, "NO_ACTIVE_SEQUENCE", "Open a sequence first.");
+
+            var data = (typeof rawPayload === "string") ? eval("(" + rawPayload + ")") : rawPayload;
+            var items = data && data.items ? data.items : [];
+            if (!items.length) return response(false, "NO_ITEMS", "Nothing rendered to place.");
+
+            var bin = findOrCreateProjectBin(project.rootItem, "openClick Reverb");
+            var aTracks = sequence.audioTracks;
+            var EPS = 0.0005;
+
+            function trackFree(tr, a, b) {
+                if (!tr || trackIsLocked(tr)) return false;
+                var cc = 0;
+                try { cc = tr.clips.numItems; } catch (eCc) { cc = 0; }
+                for (var c = 0; c < cc; c++) {
+                    var cl = tr.clips[c];
+                    if (!cl) continue;
+                    var cs = ticksOf(cl.start) / TICKS_PER_SECOND;
+                    var ce = ticksOf(cl.end) / TICKS_PER_SECOND;
+                    if (isFinite(cs) && isFinite(ce) && cs < b - EPS && ce > a + EPS) return false;
+                }
+                return true;
+            }
+
+            function firstFreeAudioTrack(pref, a, b) {
+                var n = trackCountOf(aTracks);
+                var startIdx = Math.max(0, Math.min(pref, n));
+                var t;
+                for (t = startIdx; t < n; t++) {
+                    if (trackFree(aTracks[t], a, b)) return t;
+                }
+                for (t = 0; t < startIdx; t++) {
+                    if (trackFree(aTracks[t], a, b)) return t;
+                }
+                return -1;
+            }
+
+            function addOneAudioTrack() {
+                var before = trackCountOf(aTracks);
+                try {
+                    app.enableQE();
+                    var vLen = trackCountOf(sequence.videoTracks);
+                    qe.project.getActiveSequence().addTracks(0, Math.max(0, vLen - 1), 1, 1, Math.max(0, before - 1));
+                } catch (eAdd) {}
+                return trackCountOf(aTracks) > before;
+            }
+
+            var placedCount = 0;
+            var mutedCount = 0;
+            var placedSel = {};
+            var trackLabels = [];
+            var trackSeen = {};
+
+            for (var i = 0; i < items.length; i++) {
+                var it = items[i];
+                var fileObj = new File(it.filePath);
+                if (!fileObj.exists) continue;
+
+                var pItem = findImportedFileInFolder(bin, fileObj.fsName);
+                if (!pItem) {
+                    try { project.importFiles([fileObj.fsName], true, bin, false); } catch (eImp) {}
+                    pItem = findImportedFileInFolder(bin, fileObj.fsName);
+                }
+                if (!pItem) continue;
+
+                var dur = Math.max(0.02, Number(it.dur) || 0.02);
+                var startSec = Math.max(0, Number(it.start) || 0);
+                try { pItem.setInPoint(0, 4); pItem.setOutPoint(dur, 4); } catch (ePts) {}
+
+                var tIdx = firstFreeAudioTrack(Number(it.prefTrack) || 0, startSec, startSec + dur);
+                if (tIdx < 0) {
+                    if (addOneAudioTrack()) {
+                        tIdx = firstFreeAudioTrack(Number(it.prefTrack) || 0, startSec, startSec + dur);
+                    }
+                }
+                if (tIdx < 0) continue;
+
+                var destTr = aTracks[tIdx];
+                var beforeIds = trackClipIds(destTr);
+                var insTime = new Time();
+                insTime.ticks = String(Math.round(startSec * TICKS_PER_SECOND));
+                try { destTr.overwriteClip(pItem, insTime); } catch (eOv) { continue; }
+
+                var landed = newClipOnTrack(destTr, "audio", tIdx, beforeIds, function (entry) {
+                    return Math.abs(entry.startTicks - startSec * TICKS_PER_SECOND) <= (frameTicksOf(sequence) * 2 + NEST_TOLERANCE_TICKS);
+                });
+                if (landed && landed.clip) {
+                    var actualDur = (landed.endTicks - landed.startTicks) / TICKS_PER_SECOND;
+                    if (actualDur > dur + 0.002) {
+                        try {
+                            var endT = new Time();
+                            endT.ticks = String(Math.round((startSec + dur) * TICKS_PER_SECOND));
+                            landed.clip.end = endT;
+                        } catch (eEnd) {}
+                    }
+                    if (landed.nodeId) placedSel[landed.nodeId] = true;
+                }
+                placedCount++;
+                var lbl = "A" + (tIdx + 1);
+                if (!trackSeen[lbl]) {
+                    trackSeen[lbl] = true;
+                    trackLabels.push(lbl);
+                }
+
+                if (it.mute && it.ids && it.ids.length) {
+                    var mapNow = audioTrackMap(sequence);
+                    for (var k = 0; k < it.ids.length; k++) {
+                        var hit = mapNow[String(it.ids[k])];
+                        if (hit && hit.clip) {
+                            try {
+                                hit.clip.disabled = true;
+                                mutedCount++;
+                            } catch (eDis) {}
+                        }
+                    }
                 }
             }
-            if (!applied) return response(false, "REVERB_FAILED", "Could not apply Reverb Cut to selected audio.");
-            return response(true, "OK", "Added Reverb Cut to " + applied + (applied === 1 ? " clip." : " clips."));
+
+            if (!placedCount) {
+                return response(false, "PLACE_FAILED", "Could not place rendered Reverb audio on timeline.");
+            }
+            applySelection(sequence, placedSel);
+            return response(true, "OK", "Applied Reverb to " + placedCount + (placedCount === 1 ? " clip" : " clips") +
+                (trackLabels.length ? " on " + trackLabels.join(", ") : "") + (mutedCount ? " (original muted)." : "."));
         } catch (e) {
-            return response(false, "UNEXPECTED_ERROR", "Could not apply Reverb Cut.");
+            return response(false, "UNEXPECTED_ERROR", "Could not place Reverb audio.");
+        }
+    }
+
+    function findTrackIndexForClip(sequence, clip, isAudio) {
+        if (!sequence || !clip) return -1;
+        var targetId = clipNodeId(clip);
+        var tracks = isAudio ? sequence.audioTracks : sequence.videoTracks;
+        var tCount = trackCountOf(tracks);
+        for (var t = 0; t < tCount; t++) {
+            var tr = tracks[t];
+            if (!tr || !tr.clips) continue;
+            var cCount = 0;
+            try { cCount = tr.clips.numItems; } catch (eC) { cCount = 0; }
+            for (var c = 0; c < cCount; c++) {
+                var item = tr.clips[c];
+                if (!item) continue;
+                if (item === clip) return t;
+                if (targetId && clipNodeId(item) === targetId) return t;
+            }
+        }
+        return -1;
+    }
+
+    function findOrCreateProjectBin(rootFolder, binName) {
+        if (!rootFolder || !rootFolder.children) return null;
+        var count = 0;
+        try { count = rootFolder.children.numItems; } catch (eC) { count = 0; }
+        for (var i = 0; i < count; i++) {
+            var ch = rootFolder.children[i];
+            if (!ch) continue;
+            var t = -1;
+            try { t = ch.type; } catch (eT) { t = -1; }
+            var nm = "";
+            try { nm = String(ch.name || ""); } catch (eN) { nm = ""; }
+            if (t === 2 && nm === binName) return ch;
+        }
+        try {
+            return rootFolder.createBin(binName);
+        } catch (eCr) {}
+        return rootFolder;
+    }
+
+    function findSequenceByProjectItem(project, item) {
+        if (!project || !project.sequences || !item) return null;
+        var targetKey = projectItemKey(item);
+        var targetName = "";
+        try { targetName = String(item.name || ""); } catch (eN) {}
+        var count = 0;
+        try { count = project.sequences.numSequences; } catch (eC) { count = 0; }
+        for (var i = 0; i < count; i++) {
+            var seq = project.sequences[i];
+            if (!seq) continue;
+            try {
+                var pItem = seq.projectItem;
+                if (pItem && targetKey && projectItemKey(pItem) === targetKey) return seq;
+            } catch (eS) {}
+        }
+        try {
+            if (typeof item.isSequence === "function" && item.isSequence()) {
+                for (var j = 0; j < count; j++) {
+                    var s2 = project.sequences[j];
+                    if (s2 && String(s2.name || "") === targetName) return s2;
+                }
+            }
+        } catch (eIs) {}
+        return null;
+    }
+
+    function collectSequenceIds(project) {
+        var map = {};
+        var count = 0;
+        try { count = project.sequences.numSequences; } catch (eC) { count = 0; }
+        for (var i = 0; i < count; i++) {
+            var s = project.sequences[i];
+            if (!s) continue;
+            try { map[String(s.sequenceID)] = true; } catch (eId) {}
+        }
+        return map;
+    }
+
+    function findNewSequence(project, beforeMap) {
+        var count = 0;
+        try { count = project.sequences.numSequences; } catch (eC) { count = 0; }
+        for (var i = count - 1; i >= 0; i--) {
+            var s = project.sequences[i];
+            if (!s) continue;
+            var id = "";
+            try { id = String(s.sequenceID); } catch (eId) {}
+            if (id && !beforeMap[id]) return s;
+        }
+        return null;
+    }
+
+    function uniqueSequenceCopyName(project, baseName) {
+        var clean = String(baseName || "Sequence").replace(/\s+Copy(?:\s+\d+)?$/i, "");
+        var existing = {};
+        var count = 0;
+        try { count = project.sequences.numSequences; } catch (eC) { count = 0; }
+        for (var i = 0; i < count; i++) {
+            var s = project.sequences[i];
+            if (s && s.name) existing[String(s.name)] = true;
+        }
+        var cand = clean + " Copy";
+        if (!existing[cand]) return cand;
+        var n = 2;
+        while (existing[clean + " Copy " + n]) n++;
+        return clean + " Copy " + n;
+    }
+
+    function sequenceHasAudioClips(seq) {
+        if (!seq || !seq.audioTracks) return false;
+        var count = trackCountOf(seq.audioTracks);
+        for (var t = 0; t < count; t++) {
+            var tr = seq.audioTracks[t];
+            if (!tr || !tr.clips) continue;
+            try {
+                if (tr.clips.numItems > 0) return true;
+            } catch (e) {}
+        }
+        return false;
+    }
+
+    function findMatchingOuterAudio(sequence, videoClip, pItemKey, startTicks, endTicks, tol) {
+        var matches = [];
+        if (!sequence || !sequence.audioTracks) return matches;
+        var aLen = trackCountOf(sequence.audioTracks);
+        var seen = {};
+        try {
+            if (videoClip && typeof videoClip.getLinkedItems === "function") {
+                var linked = videoClip.getLinkedItems();
+                if (linked && linked.numItems) {
+                    for (var li = 0; li < linked.numItems; li++) {
+                        var lc = linked[li];
+                        if (!lc) continue;
+                        var lt = findTrackIndexForClip(sequence, lc, true);
+                        if (lt < 0) continue;
+                        var lcid = clipNodeId(lc);
+                        if (lcid && seen[lcid]) continue;
+                        if (lcid) seen[lcid] = true;
+                        matches.push({ clip: lc, trackIndex: lt, nodeId: lcid });
+                    }
+                }
+            }
+        } catch (eLnk) {}
+        if (matches.length) return matches;
+
+        for (var at = 0; at < aLen; at++) {
+            var tr = sequence.audioTracks[at];
+            if (!tr || !tr.clips) continue;
+            var cc = 0;
+            try { cc = tr.clips.numItems; } catch (eCc) { cc = 0; }
+            for (var ci = 0; ci < cc; ci++) {
+                var ac = tr.clips[ci];
+                if (!ac) continue;
+                var acid = clipNodeId(ac);
+                if (acid && seen[acid]) continue;
+                var cs = ticksOf(ac.start);
+                var ce = ticksOf(ac.end);
+                if (!isFinite(cs) || !isFinite(ce)) continue;
+                if (Math.abs(cs - startTicks) > tol || Math.abs(ce - endTicks) > tol) continue;
+                var apItem = null;
+                try { apItem = ac.projectItem; } catch (eAp) { apItem = null; }
+                if (pItemKey && apItem && projectItemKey(apItem) === pItemKey) {
+                    if (acid) seen[acid] = true;
+                    matches.push({ clip: ac, trackIndex: at, nodeId: acid });
+                }
+            }
+        }
+        return matches;
+    }
+
+    function withUnwantedAudioLocked(sequence, keepTrackMap, fn) {
+        var tracks = sequence && sequence.audioTracks;
+        var saved = [];
+        var count = trackCountOf(tracks);
+        var i;
+        for (i = 0; i < count; i++) {
+            var tr = tracks[i];
+            var wasLocked = trackIsLocked(tr);
+            var keepOpen = keepTrackMap && keepTrackMap[i];
+            saved.push({ track: tr, locked: wasLocked });
+            if (!keepOpen && !wasLocked) {
+                try { tr.setLocked(1); } catch (eLock) {}
+            }
+        }
+        try {
+            return fn();
+        } finally {
+            for (i = 0; i < saved.length; i++) {
+                if (!saved[i].locked) {
+                    try { saved[i].track.setLocked(0); } catch (eUnlock) {}
+                }
+            }
+        }
+    }
+
+    function trueDuplicate() {
+        try {
+            var project = null;
+            try { project = app.project; } catch (eP) { project = null; }
+            if (!project) return response(false, "NO_PROJECT", "Open a project first.");
+
+            var sequence = null;
+            try { sequence = project.activeSequence; } catch (eS) { sequence = null; }
+            if (!activeSequenceReadable(sequence)) return response(false, "NO_ACTIVE_SEQUENCE", "Open a sequence first.");
+
+            var sel = selectionItems(sequence);
+            var vSel = videoItemsOf(sel);
+            var aSel = audioItemsOf(sel);
+            if (!vSel.length && !aSel.length) {
+                return response(false, "NO_NEST_SELECTION", "Select one or more nested sequence clip(s) first.");
+            }
+
+            var tol = frameTicksOf(sequence) + NEST_TOLERANCE_TICKS;
+            var jobs = [];
+            var seenAudioIds = {};
+            var i;
+
+            for (i = 0; i < vSel.length; i++) {
+                var cl = vSel[i];
+                var pItem = null;
+                try { pItem = cl.projectItem; } catch (ePi) { pItem = null; }
+                var innerSeq = findSequenceByProjectItem(project, pItem);
+                if (!innerSeq) continue;
+                var cs = ticksOf(cl.start);
+                var ce = ticksOf(cl.end);
+                var cin = ticksOf(cl.inPoint);
+                var cout = ticksOf(cl.outPoint);
+                var tIdx = findTrackIndexForClip(sequence, cl, false);
+                if (!isFinite(cs) || !isFinite(ce) || tIdx < 0) continue;
+
+                var pKey = pItem ? projectItemKey(pItem) : "";
+                var outerAudio = findMatchingOuterAudio(sequence, cl, pKey, cs, ce, tol);
+                var innerHasAudio = sequenceHasAudioClips(innerSeq);
+                var keepAudio = innerHasAudio && outerAudio.length > 0;
+                for (var oa = 0; oa < outerAudio.length; oa++) {
+                    if (outerAudio[oa].nodeId) seenAudioIds[outerAudio[oa].nodeId] = true;
+                }
+
+                jobs.push({
+                    isAudioOnly: false,
+                    clip: cl,
+                    innerSeq: innerSeq,
+                    trackIndex: tIdx,
+                    startTicks: cs,
+                    endTicks: ce,
+                    inTicks: isFinite(cin) ? cin : 0,
+                    outTicks: isFinite(cout) ? cout : (ce - cs),
+                    wantsAudio: keepAudio,
+                    outerAudio: keepAudio ? outerAudio : []
+                });
+            }
+
+            // Also support duplicating audio-only nested clip selections
+            for (i = 0; i < aSel.length; i++) {
+                var acl = aSel[i];
+                var acid = clipNodeId(acl);
+                if (acid && seenAudioIds[acid]) continue;
+                var apItem = null;
+                try { apItem = acl.projectItem; } catch (eApi) { apItem = null; }
+                var aInnerSeq = findSequenceByProjectItem(project, apItem);
+                if (!aInnerSeq) continue;
+                var acs = ticksOf(acl.start);
+                var ace = ticksOf(acl.end);
+                var acin = ticksOf(acl.inPoint);
+                var acout = ticksOf(acl.outPoint);
+                var atIdx = findTrackIndexForClip(sequence, acl, true);
+                if (!isFinite(acs) || !isFinite(ace) || atIdx < 0) continue;
+                if (!sequenceHasAudioClips(aInnerSeq)) continue;
+
+                jobs.push({
+                    isAudioOnly: true,
+                    clip: acl,
+                    innerSeq: aInnerSeq,
+                    trackIndex: atIdx,
+                    startTicks: acs,
+                    endTicks: ace,
+                    inTicks: isFinite(acin) ? acin : 0,
+                    outTicks: isFinite(acout) ? acout : (ace - acs),
+                    wantsAudio: true,
+                    outerAudio: [{ clip: acl, trackIndex: atIdx, nodeId: acid }]
+                });
+            }
+
+            if (!jobs.length) {
+                return response(false, "NOT_A_NEST", "Select nested sequence clip(s), not raw footage.");
+            }
+
+            var vTracks = sequence.videoTracks;
+            var aTracks = sequence.audioTracks;
+            for (var li = 0; li < jobs.length; li++) {
+                var jbCheck = jobs[li];
+                if (!jbCheck.isAudioOnly && trackIsLocked(vTracks[jbCheck.trackIndex])) {
+                    return response(false, "TRACK_LOCKED", "Unlock video track V" + (jbCheck.trackIndex + 1) + " first.");
+                }
+                if (jbCheck.wantsAudio) {
+                    for (var ai = 0; ai < jbCheck.outerAudio.length; ai++) {
+                        var aIdx = jbCheck.outerAudio[ai].trackIndex;
+                        if (trackIsLocked(aTracks[aIdx])) {
+                            return response(false, "TRACK_LOCKED", "Unlock audio track A" + (aIdx + 1) + " first.");
+                        }
+                    }
+                }
+            }
+
+            var duplicated = 0;
+            var newSelection = {};
+            var savedTargeting = readTargeting(sequence);
+            var aLen = trackCountOf(aTracks);
+
+            try {
+                for (var j = 0; j < jobs.length; j++) {
+                    var job = jobs[j];
+                    var beforeIds = collectSequenceIds(project);
+                    var clOk = true;
+                    try { job.innerSeq.clone(); } catch (eCl) { clOk = false; }
+                    if (!clOk) continue;
+                    var clonedSeq = findNewSequence(project, beforeIds);
+                    if (!clonedSeq) continue;
+
+                    // Immediately restore original active sequence tab
+                    try { project.openSequence(sequence.sequenceID); } catch (eOpen) {}
+                    try { project.activeSequence = sequence; } catch (eAct) {}
+
+                    var clonedItem = null;
+                    try { clonedItem = clonedSeq.projectItem; } catch (eCi) { clonedItem = null; }
+                    if (!clonedItem) continue;
+
+                    var newName = uniqueSequenceCopyName(project, job.innerSeq.name || clonedSeq.name);
+                    try { clonedSeq.name = newName; } catch (eNm1) {}
+                    try { clonedItem.name = newName; } catch (eNm2) {}
+
+                    try {
+                        clonedItem.setInPoint(String(Math.round(job.inTicks)), 4);
+                        clonedItem.setOutPoint(String(Math.round(job.outTicks)), 4);
+                    } catch (ePts) {
+                        try {
+                            clonedItem.setInPoint(job.inTicks / TICKS_PER_SECOND, 1);
+                            clonedItem.setOutPoint(job.outTicks / TICKS_PER_SECOND, 1);
+                        } catch (ePts2) {}
+                    }
+
+                    var keepAudioMap = {};
+                    if (job.wantsAudio) {
+                        for (var k = 0; k < job.outerAudio.length; k++) {
+                            keepAudioMap[job.outerAudio[k].trackIndex] = true;
+                        }
+                    }
+
+                    for (var at = 0; at < aLen; at++) {
+                        try { aTracks[at].setTargeted(!!keepAudioMap[at], true); } catch (eAt) {}
+                    }
+
+                    var beforeAudioIds = [];
+                    for (at = 0; at < aLen; at++) {
+                        beforeAudioIds.push(trackClipIds(aTracks[at]));
+                    }
+
+                    var insTime = new Time();
+                    insTime.ticks = String(Math.round(job.startTicks));
+
+                    if (job.isAudioOnly) {
+                        var destATrack = aTracks[job.trackIndex];
+                        var ovAOk = true;
+                        withLockedTracks(vTracks, function () {
+                            try {
+                                destATrack.overwriteClip(clonedItem, insTime);
+                            } catch (eOvA) {
+                                ovAOk = false;
+                            }
+                        });
+                        if (!ovAOk) continue;
+
+                        var landedAudioOnly = newClipOnTrack(destATrack, "audio", job.trackIndex, beforeAudioIds[job.trackIndex], function (entry) {
+                            return Math.abs(entry.startTicks - job.startTicks) <= tol;
+                        });
+                        if (landedAudioOnly && landedAudioOnly.nodeId) {
+                            newSelection[landedAudioOnly.nodeId] = true;
+                            duplicated++;
+                        }
+                        continue;
+                    }
+
+                    var destTrack = vTracks[job.trackIndex];
+                    var baseIds = trackClipIds(destTrack);
+                    var ovOk = true;
+                    withUnwantedAudioLocked(sequence, keepAudioMap, function () {
+                        try {
+                            destTrack.overwriteClip(clonedItem, insTime);
+                        } catch (eOv) {
+                            ovOk = false;
+                        }
+                    });
+                    if (!ovOk) continue;
+
+                    var landed = newClipOnTrack(destTrack, "video", job.trackIndex, baseIds, function (entry) {
+                        return Math.abs(entry.startTicks - job.startTicks) <= tol;
+                    });
+                    if (landed && landed.nodeId) {
+                        newSelection[landed.nodeId] = true;
+                        duplicated++;
+                    }
+
+                    // Ensure audio tracks match wantsAudio: keep/replace only on original audio track(s), purge any unwanted audio
+                    if (job.wantsAudio) {
+                        for (k = 0; k < job.outerAudio.length; k++) {
+                            var oaEntry = job.outerAudio[k];
+                            var targetATrack = aTracks[oaEntry.trackIndex];
+                            var landedA = newClipOnTrack(targetATrack, "audio", oaEntry.trackIndex, beforeAudioIds[oaEntry.trackIndex], function (entry) {
+                                return Math.abs(entry.startTicks - job.startTicks) <= tol;
+                            });
+                            if (!landedA) {
+                                try {
+                                    if (oaEntry.clip) oaEntry.clip.remove(0, 0);
+                                } catch (eRmOldA) {}
+                                withLockedTracks(vTracks, function () {
+                                    try { targetATrack.overwriteClip(clonedItem, insTime); } catch (eOvAFb) {}
+                                });
+                                landedA = newClipOnTrack(targetATrack, "audio", oaEntry.trackIndex, beforeAudioIds[oaEntry.trackIndex], function (entry) {
+                                    return Math.abs(entry.startTicks - job.startTicks) <= tol;
+                                });
+                            }
+                            if (landedA && landedA.nodeId) {
+                                newSelection[landedA.nodeId] = true;
+                            }
+                        }
+                    }
+
+                    // Remove any stray audio clip created outside allowed tracks (or any new audio clip when !wantsAudio)
+                    for (at = 0; at < aLen; at++) {
+                        if (job.wantsAudio && keepAudioMap[at]) continue;
+                        var trCheck = aTracks[at];
+                        var ccCheck = 0;
+                        try { ccCheck = trCheck.clips.numItems; } catch (eCc2) { ccCheck = 0; }
+                        for (var ci2 = ccCheck - 1; ci2 >= 0; ci2--) {
+                            var cand = trCheck.clips[ci2];
+                            if (!cand) continue;
+                            var cid2 = clipNodeId(cand);
+                            if (cid2 && beforeAudioIds[at][cid2]) continue;
+                            var cs2 = ticksOf(cand.start);
+                            var ce2 = ticksOf(cand.end);
+                            if (isFinite(cs2) && isFinite(ce2) && cs2 < job.endTicks + tol && ce2 > job.startTicks - tol) {
+                                try { cand.remove(0, 0); } catch (eRmStray) {}
+                            }
+                        }
+                    }
+                }
+            } finally {
+                try { project.activeSequence = sequence; } catch (eRst) {}
+                try { restoreTargeting(sequence, savedTargeting); } catch (eRstTgt) {}
+            }
+
+            if (!duplicated) {
+                return response(false, "CLONE_FAILED", "Premiere could not clone the selected nested clip.");
+            }
+            applySelection(sequence, newSelection);
+            return response(true, "OK", duplicated === 1
+                ? "Created unlinked duplicate nest."
+                : ("Created " + duplicated + " unlinked duplicate nests."));
+        } catch (e) {
+            return response(false, "UNEXPECTED_ERROR", "True Duplicate failed.");
+        }
+    }
+
+    function pad2(n) {
+        return n < 10 ? "0" + n : String(n);
+    }
+
+    function getPasteImageTarget() {
+        try {
+            var project = null;
+            try { project = app.project; } catch (eP) { project = null; }
+            if (!project) return response(false, "NO_PROJECT", "Open a project first.");
+
+            var sequence = null;
+            try { sequence = project.activeSequence; } catch (eS) { sequence = null; }
+            if (!activeSequenceReadable(sequence)) return response(false, "NO_ACTIVE_SEQUENCE", "Open a sequence first.");
+
+            var projPath = "";
+            try { projPath = String(project.path || ""); } catch (ePath) { projPath = ""; }
+
+            var baseFolder = null;
+            var projName = "Unsaved Project";
+            if (projPath) {
+                var pFile = new File(projPath);
+                if (pFile.parent && pFile.parent.exists) {
+                    baseFolder = pFile.parent;
+                }
+                var decodedName = "";
+                try { decodedName = decodeURI(String(pFile.name || "")); } catch (eDec) { decodedName = String(pFile.name || ""); }
+                var rawName = decodedName.replace(/\.prproj$/i, "").replace(/[\\\/:*?"<>|]+/g, "_");
+                if (rawName) projName = rawName;
+            }
+            if (!baseFolder) {
+                baseFolder = Folder.desktop && Folder.desktop.exists ? Folder.desktop : Folder.myDocuments;
+            }
+            if (!baseFolder || !baseFolder.exists) {
+                return response(false, "NO_FOLDER", "Could not resolve folder for pasted images.");
+            }
+
+            var pasteRoot = new Folder(baseFolder.fsName + "/openClick Paste");
+            if (!pasteRoot.exists) pasteRoot.create();
+            var projFolder = new Folder(pasteRoot.fsName + "/" + projName);
+            if (!projFolder.exists) projFolder.create();
+            if (!projFolder.exists) {
+                return response(false, "FOLDER_CREATE_FAILED", "Could not create openClick Paste folder.");
+            }
+
+            var now = new Date();
+            var ms = ("00" + String(now.getMilliseconds())).slice(-3);
+            var stamp = String(now.getFullYear()) +
+                pad2(now.getMonth() + 1) +
+                pad2(now.getDate()) + "_" +
+                pad2(now.getHours()) +
+                pad2(now.getMinutes()) +
+                pad2(now.getSeconds()) + "_" +
+                ms;
+            var filePath = projFolder.fsName + "\\openClick_paste_" + stamp + ".png";
+
+            return '{"ok":true,"filePath":"' + filePath.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '","projectName":"' + projName.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"}';
+        } catch (e) {
+            return response(false, "UNEXPECTED_ERROR", "Could not prepare paste path.");
+        }
+    }
+
+    function findImportedFileInFolder(folder, fsTarget) {
+        if (!folder || !folder.children) return null;
+        var normTarget = String(fsTarget || "").replace(/\//g, "\\").toLowerCase();
+        var fileName = normTarget.split("\\").pop();
+        var count = 0;
+        try { count = folder.children.numItems; } catch (eC) { count = 0; }
+        for (var i = count - 1; i >= 0; i--) {
+            var ch = folder.children[i];
+            if (!ch) continue;
+            var mp = "";
+            try { mp = String(ch.getMediaPath() || "").replace(/\//g, "\\").toLowerCase(); } catch (eM) { mp = ""; }
+            if (mp && mp === normTarget) return ch;
+            var nm = "";
+            try { nm = String(ch.name || "").toLowerCase(); } catch (eN) { nm = ""; }
+            if (nm && nm === fileName) return ch;
+        }
+        return null;
+    }
+
+    function placePastedImage(filePath) {
+        try {
+            var project = null;
+            try { project = app.project; } catch (eP) { project = null; }
+            if (!project) return response(false, "NO_PROJECT", "Open a project first.");
+
+            var sequence = null;
+            try { sequence = project.activeSequence; } catch (eS) { sequence = null; }
+            if (!activeSequenceReadable(sequence)) return response(false, "NO_ACTIVE_SEQUENCE", "Open a sequence first.");
+
+            var f = new File(filePath);
+            if (!f.exists) return response(false, "FILE_MISSING", "Pasted image file was not found.");
+
+            var pasteBin = findOrCreateProjectBin(project.rootItem, "openClick Paste");
+            var targetFolder = pasteBin || project.rootItem;
+
+            var beforeList = [];
+            collectProjectItems(targetFolder, beforeList);
+
+            var importedOk = false;
+            try {
+                importedOk = project.importFiles([f.fsName], true, targetFolder, false);
+            } catch (eImp) {
+                importedOk = false;
+            }
+
+            var afterList = [];
+            collectProjectItems(targetFolder, afterList);
+            var item = findNewProjectItem(beforeList, afterList) || findImportedFileInFolder(targetFolder, f.fsName);
+            if (!item && !importedOk) {
+                return response(false, "IMPORT_FAILED", "Premiere could not import the clipboard image.");
+            }
+            if (!item) {
+                return response(false, "ITEM_NOT_FOUND", "Could not find imported image in project.");
+            }
+
+            var phTicks = 0;
+            try { phTicks = ticksOf(sequence.getPlayerPosition()); } catch (ePh) { phTicks = 0; }
+            if (!isFinite(phTicks) || phTicks < 0) phTicks = 0;
+
+            var durTicks = 5 * TICKS_PER_SECOND;
+            var endTicks = phTicks + durTicks;
+            var targetTrack = findHighestOccupiedVideoTrackInRange(sequence, phTicks, endTicks) + 1;
+            while (trackCountOf(sequence.videoTracks) <= targetTrack) {
+                if (!addVideoTrack(sequence)) break;
+            }
+            if (targetTrack >= trackCountOf(sequence.videoTracks)) {
+                return response(false, "NO_TRACK", "Could not find or create a free video track.");
+            }
+
+            var destTrack = sequence.videoTracks[targetTrack];
+            var placed = placeProjectItemOnTrack(destTrack, targetTrack, item, phTicks, endTicks);
+            if (!placed || !placed.nodeId) {
+                return response(false, "PLACE_FAILED", "Image imported to openClick Paste bin, could not place on timeline.");
+            }
+
+            var selMap = {};
+            selMap[placed.nodeId] = true;
+            applySelection(sequence, selMap);
+            return response(true, "OK", "Pasted image into openClick Paste on V" + (targetTrack + 1) + ".");
+        } catch (e) {
+            return response(false, "UNEXPECTED_ERROR", "Could not paste image from clipboard.");
+        }
+    }
+
+    function stepDelay(seconds, reverse) {
+        try {
+            var project = null;
+            try { project = app.project; } catch (eP) { project = null; }
+            if (!project) return response(false, "NO_PROJECT", "Open a project first.");
+
+            var sequence = null;
+            try { sequence = project.activeSequence; } catch (eS) { sequence = null; }
+            if (!activeSequenceReadable(sequence)) return response(false, "NO_ACTIVE_SEQUENCE", "Open a sequence first.");
+
+            var sec = Math.abs(Number(seconds));
+            if (!isFinite(sec) || sec <= 0) sec = 1;
+            var stepTicks = sec * TICKS_PER_SECOND;
+
+            var sel = selectionItems(sequence);
+            var vSel = videoItemsOf(sel);
+            var aSel = audioItemsOf(sel);
+            if (!vSel.length && !aSel.length) {
+                return response(false, "NO_SELECTION", "Select at least 2 stacked clips first.");
+            }
+
+            var vJobs = [];
+            var aJobs = [];
+            var selectedIds = {};
+            var i;
+            var tol = frameTicksOf(sequence) * 0.25 + 100;
+
+            for (i = 0; i < vSel.length; i++) {
+                var vcl = vSel[i];
+                var vcid = clipNodeId(vcl);
+                if (!vcid || selectedIds[vcid]) continue;
+                var vcs = ticksOf(vcl.start);
+                var vce = ticksOf(vcl.end);
+                var vtIdx = findTrackIndexForClip(sequence, vcl, false);
+                if (!isFinite(vcs) || !isFinite(vce) || vtIdx < 0) continue;
+                var vtr = sequence.videoTracks[vtIdx];
+                if (trackIsLocked(vtr)) {
+                    return response(false, "TRACK_LOCKED", "Unlock track V" + (vtIdx + 1) + " first.");
+                }
+                selectedIds[vcid] = true;
+                vJobs.push({
+                    clip: vcl,
+                    track: vtr,
+                    trackIndex: vtIdx,
+                    isAudio: false,
+                    nodeId: vcid,
+                    startTicks: vcs,
+                    endTicks: vce,
+                    linked: wasClipLinked(vcl)
+                });
+            }
+
+            for (i = 0; i < aSel.length; i++) {
+                var acl = aSel[i];
+                var acid = clipNodeId(acl);
+                if (!acid || selectedIds[acid]) continue;
+                var acs = ticksOf(acl.start);
+                var ace = ticksOf(acl.end);
+                var atIdx = findTrackIndexForClip(sequence, acl, true);
+                if (!isFinite(acs) || !isFinite(ace) || atIdx < 0) continue;
+                var atr = sequence.audioTracks[atIdx];
+                if (trackIsLocked(atr)) {
+                    return response(false, "TRACK_LOCKED", "Unlock track A" + (atIdx + 1) + " first.");
+                }
+                selectedIds[acid] = true;
+                aJobs.push({
+                    clip: acl,
+                    track: atr,
+                    trackIndex: atIdx,
+                    isAudio: true,
+                    nodeId: acid,
+                    startTicks: acs,
+                    endTicks: ace,
+                    linked: wasClipLinked(acl)
+                });
+            }
+
+            // Sort bottom-to-top by track index (then earliest start time)
+            vJobs.sort(function (a, b) {
+                return (a.trackIndex - b.trackIndex) || (a.startTicks - b.startTicks);
+            });
+            aJobs.sort(function (a, b) {
+                return (a.trackIndex - b.trackIndex) || (a.startTicks - b.startTicks);
+            });
+
+            var jobs = [];
+            var maxStep = 0;
+            for (i = 0; i < vJobs.length; i++) {
+                var vj = vJobs[i];
+                var vStep = reverse ? -i : i;
+                var vTarget = vj.startTicks + vStep * stepTicks;
+                if (vTarget < -tol) {
+                    return response(false, "BEFORE_START", "Cannot step delay before 00:00:00:00.");
+                }
+                vj.targetStartTicks = Math.max(0, vTarget);
+                if (i > maxStep) maxStep = i;
+                jobs.push(vj);
+            }
+
+            var freeAudioIdx = 0;
+            for (i = 0; i < aJobs.length; i++) {
+                var aj = aJobs[i];
+                var matchedVideo = null;
+                if (aj.linked) {
+                    for (var vi = 0; vi < vJobs.length; vi++) {
+                        var candidate = vJobs[vi];
+                        if (candidate.linked &&
+                            Math.abs(candidate.startTicks - aj.startTicks) <= tol &&
+                            Math.abs(candidate.endTicks - aj.endTicks) <= tol) {
+                            matchedVideo = candidate;
+                            break;
+                        }
+                    }
+                }
+                if (matchedVideo) {
+                    aj.targetStartTicks = matchedVideo.targetStartTicks;
+                } else {
+                    var aStep = reverse ? -freeAudioIdx : freeAudioIdx;
+                    var aTarget = aj.startTicks + aStep * stepTicks;
+                    if (aTarget < -tol) {
+                        return response(false, "BEFORE_START", "Cannot step delay before 00:00:00:00.");
+                    }
+                    aj.targetStartTicks = Math.max(0, aTarget);
+                    if (freeAudioIdx > maxStep) maxStep = freeAudioIdx;
+                    freeAudioIdx++;
+                }
+                jobs.push(aj);
+            }
+
+            if (maxStep < 1) {
+                return response(false, "NEED_TWO_CLIPS", "Select at least 2 clips to step delay.");
+            }
+
+            // Ensure destination positions won't collide with unselected clips on the same tracks
+            for (i = 0; i < jobs.length; i++) {
+                var jb = jobs[i];
+                var newS = jb.targetStartTicks;
+                var newE = newS + (jb.endTicks - jb.startTicks);
+                var tc = 0;
+                try { tc = jb.track.clips.numItems; } catch (eTc) { tc = 0; }
+                for (var ci = 0; ci < tc; ci++) {
+                    var other = jb.track.clips[ci];
+                    if (!other) continue;
+                    var oid = clipNodeId(other);
+                    if (oid && selectedIds[oid]) continue;
+                    var os = ticksOf(other.start);
+                    var oe = ticksOf(other.end);
+                    if (newS < oe - tol && newE > os + tol) {
+                        return response(false, "CLIP_COLLISION", "Another clip is in the way on " + (jb.isAudio ? "A" : "V") + (jb.trackIndex + 1) + ".");
+                    }
+                }
+            }
+
+            // Video first (so linked audio follows cleanly), and rightmost-first when moving right / leftmost-first when moving left
+            jobs.sort(function (a, b) {
+                if (a.isAudio !== b.isAudio) return a.isAudio ? 1 : -1;
+                return reverse ? (a.startTicks - b.startTicks) : (b.startTicks - a.startTicks);
+            });
+
+            var moved = 0;
+            for (i = 0; i < jobs.length; i++) {
+                var item = jobs[i];
+                var curStart = ticksOf(item.clip.start);
+                if (isFinite(curStart) && Math.abs(curStart - item.targetStartTicks) <= tol) {
+                    moved++;
+                    continue;
+                }
+                var actualDelta = (item.targetStartTicks - (isFinite(curStart) ? curStart : item.startTicks)) / TICKS_PER_SECOND;
+                var moveTime = new Time();
+                moveTime.seconds = actualDelta;
+                try {
+                    item.clip.move(moveTime);
+                    moved++;
+                } catch (eMv) {}
+            }
+
+            if (!moved) return response(false, "MOVE_FAILED", "Could not step delay selected clips.");
+            applySelection(sequence, selectedIds);
+            return response(true, "OK", "Stepped " + moved + " clip(s) " + (reverse ? "earlier" : "later") + " by " + sec + "s per track.");
+        } catch (e) {
+            return response(false, "UNEXPECTED_ERROR", "Step Delay failed.");
         }
     }
 
     var OpenClick = {
-        version: "1.0.52",
+        version: "1.0.56",
         createAdjustmentLayer: createAdjustmentLayer,
         adjustmentLayerOnCuts: adjustmentLayerOnCuts,
         removeAdjustmentLayers: removeAdjustmentLayers,
@@ -6068,9 +7131,14 @@
         freezeFrame: freezeFrame,
         qcCheck: qcCheck,
         toggleTransparencyGrid: toggleTransparencyGrid,
-        reverbCut: reverbCut,
+        readReverbSource: readReverbSource,
+        placeReverbClips: placeReverbClips,
         deleteEmptyTracks: deleteEmptyTracks,
-        staircaseClips: staircaseClips
+        staircaseClips: staircaseClips,
+        trueDuplicate: trueDuplicate,
+        getPasteImageTarget: getPasteImageTarget,
+        placePastedImage: placePastedImage,
+        stepDelay: stepDelay
     };
     $.global.OpenClick = OpenClick;
 })();

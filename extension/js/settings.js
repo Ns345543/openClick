@@ -289,21 +289,22 @@
     }
   }
 
-  function bindStepper(id, getVal, setVal, min, max, unit) {
+  function bindStepper(id, getVal, setVal, min, max, unit, stepSize) {
+    var step = stepSize || 1;
     var el = document.getElementById(id);
     if (!el) return;
     var valSpan = el.querySelector(".value");
     if (valSpan) {
       var v = getVal();
-      valSpan.textContent = v + " " + (v === 1 ? unit.replace(/s$/, "") : unit);
+      valSpan.textContent = unit === "%" ? (v + "%") : (v + " " + (v === 1 ? unit.replace(/s$/, "") : unit));
     }
     var btns = el.querySelectorAll("button[data-step]");
     for (var i = 0; i < btns.length; i++) {
       if (btns[i].dataset.bound) continue;
       btns[i].dataset.bound = "1";
       btns[i].addEventListener("click", function (ev) {
-        var delta = parseInt(ev.currentTarget.getAttribute("data-step"), 10) || 0;
-        var next = Math.max(min, Math.min(max, getVal() + delta));
+        var delta = (parseInt(ev.currentTarget.getAttribute("data-step"), 10) || 0) * step;
+        var next = Math.max(min, Math.min(max, Math.round((getVal() + delta) * 10) / 10));
         setVal(next);
         commit(false);
       });
@@ -331,12 +332,26 @@
     var qcFixSw = document.getElementById("opt-qcFix");
     if (qcFixSw) qcFixSw.setAttribute("aria-checked", state.qcFix ? "true" : "false");
 
-    var checkUpdatesSw = document.getElementById("opt-checkUpdates");
+    var reverbMuteSw = document.getElementById("opt-reverbMute");
+  if (reverbMuteSw) {
+    reverbMuteSw.addEventListener("click", function () {
+      state.reverbMute = state.reverbMute === false;
+      commit(false);
+    });
+  }
+
+  var checkUpdatesSw = document.getElementById("opt-checkUpdates");
     if (checkUpdatesSw) checkUpdatesSw.setAttribute("aria-checked", state.checkUpdates !== false ? "true" : "false");
 
+    var reverbMuteSw = document.getElementById("opt-reverbMute");
+    if (reverbMuteSw) reverbMuteSw.setAttribute("aria-checked", state.reverbMute !== false ? "true" : "false");
+
+    setChoiceGroup("opt-reverbSpace", state.reverbSpace || "hall", function (v) { state.reverbSpace = v; commit(false); });
     bindStepper("opt-cutFrames", function () { return state.cutFrames; }, function (v) { state.cutFrames = v; }, 1, 120, "frames");
-    bindStepper("opt-reverbFrames", function () { return state.reverbFrames; }, function (v) { state.reverbFrames = v; }, 1, 60, "frames");
-    bindStepper("opt-reverbSeconds", function () { return state.reverbSeconds; }, function (v) { state.reverbSeconds = v; }, 1, 15, "seconds");
+    bindStepper("opt-reverbSize", function () { return state.reverbSize !== undefined ? state.reverbSize : 60; }, function (v) { state.reverbSize = v; }, 0, 100, "%", 10);
+    bindStepper("opt-reverbMix", function () { return state.reverbMix !== undefined ? state.reverbMix : 35; }, function (v) { state.reverbMix = v; }, 5, 100, "%", 5);
+    bindStepper("opt-reverbSeconds", function () { return state.reverbSeconds !== undefined ? state.reverbSeconds : 3; }, function (v) { state.reverbSeconds = v; }, 0, 10, "seconds", 0.5);
+    bindStepper("opt-stepDelay", function () { return state.stepDelay !== undefined ? state.stepDelay : 1; }, function (v) { state.stepDelay = v; }, 0.1, 30, "seconds", 0.1);
   }
 
   function updateUI(rebuildOrder) {
@@ -389,6 +404,14 @@
   if (qcFixSw) {
     qcFixSw.addEventListener("click", function () {
       state.qcFix = !state.qcFix;
+      commit(false);
+    });
+  }
+
+  var reverbMuteSw = document.getElementById("opt-reverbMute");
+  if (reverbMuteSw) {
+    reverbMuteSw.addEventListener("click", function () {
+      state.reverbMute = state.reverbMute === false;
       commit(false);
     });
   }

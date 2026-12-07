@@ -47,27 +47,126 @@
 
   function _getCurveMode() {
     try {
-      return localStorage.getItem(_CURVE_MODE_KEY) === 'handles' ? 'handles' : 'bake';
+      var m = localStorage.getItem(_CURVE_MODE_KEY);
+      if (m === 'handles' || m === 'smart' || m === 'bake') return m;
+      return 'bake';
     } catch (e) {
       return 'bake';
     }
   }
 
   function _setCurveMode(mode) {
-    var m = (mode === 'handles') ? 'handles' : 'bake';
+    var m = (mode === 'handles' || mode === 'smart') ? mode : 'bake';
     try { localStorage.setItem(_CURVE_MODE_KEY, m); } catch (e) {}
     var bBake = document.getElementById('mode-bake-btn');
+    var bSmart = document.getElementById('mode-smart-btn');
     var bHandles = document.getElementById('mode-handles-btn');
     if (bBake) bBake.classList.toggle('is-active', m === 'bake');
+    if (bSmart) bSmart.classList.toggle('is-active', m === 'smart');
     if (bHandles) bHandles.classList.toggle('is-active', m === 'handles');
+    if (typeof OpenCurve !== 'undefined' && OpenCurve.setState) {
+      OpenCurve.setState({ curveMode: m });
+    }
   }
 
   function _initCurveMode() {
     _setCurveMode(_getCurveMode());
     var bBake = document.getElementById('mode-bake-btn');
+    var bSmart = document.getElementById('mode-smart-btn');
     var bHandles = document.getElementById('mode-handles-btn');
     if (bBake) bBake.addEventListener('click', function() { _setCurveMode('bake'); });
+    if (bSmart) bSmart.addEventListener('click', function() { _setCurveMode('smart'); });
     if (bHandles) bHandles.addEventListener('click', function() { _setCurveMode('handles'); });
+  }
+
+  // ─── Graph animation preview (Play toggle) ───────────────────────────────
+  var _pvRaf = 0;
+  var _pvStart = 0;
+  var PV_DURATION_MS = 1400;
+
+  function _setPvVisible(on) {
+    var btn = document.getElementById('pv-play-btn');
+    var trk = document.getElementById('pv-track');
+    var line = document.getElementById('sg-pv-line');
+    var dot = document.getElementById('sg-pv-dot');
+    if (btn) {
+      btn.classList.toggle('is-playing', !!on);
+      var icP = btn.querySelector('.ic-play');
+      var icS = btn.querySelector('.ic-stop');
+      if (icP) icP.style.display = on ? 'none' : '';
+      if (icS) icS.style.display = on ? '' : 'none';
+    }
+    if (trk) trk.classList.toggle('is-playing', !!on);
+    if (line) {
+      line.setAttribute('opacity', on ? '1' : '0');
+      line.setAttribute('visibility', on ? 'visible' : 'hidden');
+    }
+    if (dot) {
+      dot.setAttribute('opacity', on ? '1' : '0');
+      dot.setAttribute('visibility', on ? 'visible' : 'hidden');
+    }
+  }
+
+  function _stopGraphPreview() {
+    if (_pvRaf) {
+      cancelAnimationFrame(_pvRaf);
+      _pvRaf = 0;
+    }
+    _setPvVisible(false);
+  }
+
+  function _tickGraphPreview() {
+    if (!_pvRaf) return;
+    if (document.hidden) { _stopGraphPreview(); return; }
+    var now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    var t = ((now - _pvStart) % PV_DURATION_MS) / PV_DURATION_MS;
+    var pt = OpenCurve && typeof OpenCurve.graphPointAt === 'function' ? OpenCurve.graphPointAt(t) : null;
+    if (pt) {
+      var line = document.getElementById('sg-pv-line');
+      var dot = document.getElementById('sg-pv-dot');
+      if (line) {
+        line.setAttribute('x1', pt.cx.toFixed(1));
+        line.setAttribute('x2', pt.cx.toFixed(1));
+        line.setAttribute('y1', pt.topY.toFixed(1));
+        line.setAttribute('y2', pt.botY.toFixed(1));
+      }
+      if (dot) {
+        dot.setAttribute('cx', pt.cx.toFixed(1));
+        dot.setAttribute('cy', pt.cy.toFixed(1));
+      }
+      var trk = document.getElementById('pv-track');
+      var ball = document.getElementById('pv-ball');
+      if (trk && ball) {
+        var tw = Math.max(20, (trk.clientWidth || 160) - 10);
+        var frac = Math.max(0.01, Math.min(0.99, 0.12 + pt.valueY * 0.76));
+        ball.style.transform = 'translateX(' + (frac * tw).toFixed(1) + 'px)';
+      }
+    }
+    _pvRaf = requestAnimationFrame(_tickGraphPreview);
+  }
+
+  function _toggleGraphPreview() {
+    if (_pvRaf) {
+      _stopGraphPreview();
+      return;
+    }
+    _pvStart = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    _setPvVisible(true);
+    _pvRaf = requestAnimationFrame(_tickGraphPreview);
+  }
+
+  function _initGraphPreview() {
+    var btn = document.getElementById('pv-play-btn');
+    if (btn) {
+      btn.addEventListener('click', _toggleGraphPreview);
+      if (OpenCurve.attachTooltip) {
+        btn.removeAttribute('title');
+        OpenCurve.attachTooltip(btn, function() { return _pvRaf ? 'Stop animation preview' : 'Play animation preview'; });
+      }
+    }
+    document.addEventListener('visibilitychange', function() {
+      if (document.hidden && _pvRaf) _stopGraphPreview();
+    });
   }
 
   // ─── Bridge object ──────────────────────────────────────────────────────
@@ -106,17 +205,20 @@
           if (res.success) {
             _skipPollUntil = Date.now() + OpenCurve.DONE_DISPLAY_MS;
             if (res.warning && res.handled && res.handled.length) {
-              OpenCurve.showCopyToast('Handles applied; ' + res.warning, '#f0a030');
+              OpenCurve.showCopyToast((mode === 'smart' ? 'Smart applied; ' : 'Handles applied; ') + res.warning, '#f0a030');
             } else if (res.warning) {
               OpenCurve.showCopyToast(res.warning, '#f0a030');
+            } else if (mode === 'smart') {
+              var extraCnt = (res.smartKeysAdded !== undefined) ? res.smartKeysAdded : 0;
+              OpenCurve.showCopyToast(extraCnt > 0
+                ? ('Smart curve applied (' + extraCnt + ' Bezier key' + (extraCnt === 1 ? '' : 's') + ' added)')
+                : 'Smart curve applied (2-key handles match)');
             } else if (res.handled && res.handled.length) {
               OpenCurve.showCopyToast('Handles applied (no keyframes added)');
             }
-            // Only properties that were actually baked turn green and leave the valid list;
-            // 1D properties shaped in Handles mode stay selectable so the user can re-tweak.
             var dropKeys = Array.isArray(res.baked)
               ? bakedKeys.filter(function(k) { return res.baked.indexOf(k) >= 0; })
-              : (mode === 'handles' ? [] : bakedKeys);
+              : bakedKeys;
             var newBaked = (state.bakedParamKeys || []).concat(dropKeys.filter(function(k) {
               return (state.bakedParamKeys || []).indexOf(k) < 0;
             }));
@@ -127,7 +229,7 @@
               status: 'done',
               bakedParamKeys: newBaked,
               availableParams: dropKeys.length
-                ? OpenCurve.tlSpansAfterBake(state, dropKeys, res.bakedIds || {}, state.curve)
+                ? OpenCurve.tlSpansAfterBake(state, dropKeys, res.bakedIds || {}, state.curve, res.bakeMode || mode)
                 : state.availableParams,
               validParamKeys: (state.validParamKeys || []).filter(function(k) { return dropKeys.indexOf(k) < 0; }),
               paramContexts: ctxLeft,
@@ -186,10 +288,11 @@
     },
 
     // Row Replace button: the host removes those bakes and writes `curve` on
-    // the same keyframe pairs, at the current Keyframe Spacing.
+    // the same keyframe pairs, at the current mode & Keyframe Spacing.
     onReplaceParam: function(ids, curve, name, done) {
       OpenCurve.setState({ isBaking: true, status: 'baking' });
-      var args = JSON.stringify({ ids: ids, curve: curve, step: OpenCurve.bakeDensity || 1 });
+      var mode = _getCurveMode();
+      var args = JSON.stringify({ ids: ids, curve: curve, step: OpenCurve.bakeDensity || 1, mode: mode });
       var escaped = args.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
       cs.evalScript("replaceBake('" + escaped + "')", function(result) {
         if (done) done();
@@ -200,7 +303,20 @@
           _showUndoBtn(true);
           _saveBakeRecords();
           _skipPollUntil = Date.now() + OpenCurve.DONE_DISPLAY_MS;
-          OpenCurve.setState({ isBaking: false, status: 'done' });
+          var curS = OpenCurve.getState ? OpenCurve.getState() : null;
+          var nextAvail = (curS && curS.availableParams) ? curS.availableParams.map(function(p) {
+            if (!p.bakeIds || !p.bakeIds.length) return p;
+            var hit = ids.some(function(id) { return p.bakeIds.indexOf(id) >= 0; });
+            if (!hit) return p;
+            var q = Object.assign({}, p);
+            if (Array.isArray(res.newIds) && res.newIds.length) q.bakeIds = res.newIds.slice();
+            q.bakeCurve = OpenCurve.cloneCurve ? OpenCurve.cloneCurve(curve) : JSON.parse(JSON.stringify(curve));
+            q.bakeMode = res.mode || mode;
+            return q;
+          }) : undefined;
+          var stUp = { isBaking: false, status: 'done' };
+          if (nextAvail) stUp.availableParams = nextAvail;
+          OpenCurve.setState(stUp);
           OpenCurve.showCopyToast(res.warning || ('Replaced the curve on ' + (name || 'property')), res.warning ? '#f0a030' : undefined);
           setTimeout(function() { _lastStatus = ''; OpenCurve.setState({ status: 'idle' }); }, OpenCurve.DONE_DISPLAY_MS);
         } else {
@@ -308,6 +424,7 @@
     var where = name ? ' on ' + name : '';
     if (res.restoreFailed) OpenCurve.showCopyToast('Undone, but the previous curve could not be put back' + where, '#ff9090');
     else if (res.restored) OpenCurve.showCopyToast('Undone: the previous curve is back' + where, '#f0a030');
+    else if (res.handlesOnly) OpenCurve.showCopyToast('Undone: Bezier handles reset to Linear' + where, '#f0a030');
     else OpenCurve.showCopyToast('Undone: ' + res.removed + ' keyframes removed' + (name ? ' from ' + name : ''), '#f0a030');
   }
 
@@ -587,6 +704,45 @@
     }
   });
 
+  function _initPanelToggle() {
+    var handledToken = '';
+    function handleToggleClose(token) {
+      if (document.hidden) return;
+      var tk = token ? String(token) : '';
+      if (tk && tk === handledToken) return;
+      handledToken = tk;
+      try { if (tk) localStorage.setItem('openClick.curve.ack', tk); } catch (eLs) {}
+      try {
+        if (typeof CSEvent === 'function') {
+          var ack = new CSEvent('com.openclick2.curve.closed-ack', 'APPLICATION');
+          ack.data = tk;
+          cs.dispatchEvent(ack);
+        }
+      } catch (eAck) {}
+      _stopGraphPreview();
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      setTimeout(function() {
+        try { cs.closeExtension(); } catch (e1) {
+          try { if (window.__adobe_cep__) window.__adobe_cep__.closeExtension(); } catch (e2) {}
+        }
+      }, 10);
+    }
+
+    try {
+      cs.addEventListener('com.openclick2.curve.toggle-close', function(ev) {
+        handleToggleClose(ev && ev.data);
+      });
+    } catch (eCs) {}
+    window.addEventListener('storage', function(ev) {
+      if (ev && ev.key === 'openClick.curve.toggle' && ev.newValue) {
+        handleToggleClose(ev.newValue);
+      }
+    });
+  }
+
   // ─── Init ────────────────────────────────────────────────────────────────
   function init() {
     console.log('[OC-CEP] Initializing panel');
@@ -609,6 +765,8 @@
     });
     OpenCurve.initPanel();
     _initCurveMode();
+    _initGraphPreview();
+    _initPanelToggle();
     _loadBakeRecords();
     _showUndoBtn(false); // nothing from this session yet: start greyed out, inline like later
     var undoBtn = document.getElementById('undo-btn');

@@ -22,6 +22,7 @@ var state = {
   errorMessage:     '',
   hint:             '',
   isBaking:         false,
+  curveMode:        'bake',
   curve: { p1x: 0.65, p1y: 0, p2x: 0.35, p2y: 1 },
 };
 var stateListeners = [];
@@ -2257,7 +2258,7 @@ function _replaceBakeForKey(key) {
   if (!live || !live.bakeIds || !live.bakeIds.length) return;
   var b = _rowBtn(key, 'replace');
   if (b && b._ocSpin) return;
-  if (!_replaceOk(live, s.curve)) return; // same curve as the bake: nothing to replace
+  if (!_replaceOk(live, s.curve, s.curveMode)) return; // same curve and mode as the bake: nothing to replace
   _pvStop();
   if (!(_bridge && _bridge.onReplaceParam)) return;
   _btnBusy(b, true);
@@ -2328,10 +2329,22 @@ function _sameCurve(a, b) {
   }
   return true;
 }
-function _replaceOk(row, curve) {
-  return !!(row && row.bakeIds && row.bakeIds.length) && !(row.bakeCurve && _sameCurve(row.bakeCurve, curve));
+function _replaceOk(row, curve, curveMode) {
+  if (!(row && row.bakeIds && row.bakeIds.length)) return false;
+  if (row.bakeCurve && !_sameCurve(row.bakeCurve, curve)) return true;
+  if (!row.bakeCurve) return true;
+  if (curveMode && row.bakeMode && row.bakeMode !== curveMode) return true;
+  return false;
 }
 // Dimmed look: the same grey as the dimmed Undo next to Go (inline, like UXP)
+function _goReplacesRows(s) {
+  if (!s || s.isBaking || s.status === 'valid') return [];
+  if (s.curveMode !== 'handles' && s.curveMode !== 'smart') return [];
+  var baked = s.bakedParamKeys || [];
+  return (s.availableParams || []).filter(function(p) {
+    return !p.tlOut && baked.indexOf(p.key) >= 0 && _replaceOk(p, s.curve, s.curveMode);
+  });
+}
 function _styleReplaceBtn(el, ready) {
   el.classList.toggle('btn-dim', !ready);
   el.style.backgroundColor = ready ? '' : '#2b2b2b';
@@ -3111,7 +3124,7 @@ function _fmtParamValue(v, name) {
 // ids (the host's new record id per key) and curve go on the rows too, so their
 // Undo, Load Curve and Replace buttons work at once: until 2.1.0 a row Undo
 // pressed before the next scan found no bakeIds and did nothing.
-function _tlSpansAfterBake(s, keys, ids, curve) {
+function _tlSpansAfterBake(s, keys, ids, curve, bakeMode) {
   return (s.availableParams || []).map(function(p) {
     if (keys.indexOf(p.key) < 0) return p;
     var q = Object.assign({}, p);
@@ -3119,6 +3132,7 @@ function _tlSpansAfterBake(s, keys, ids, curve) {
     if (ids && ids[p.key]) {
       q.bakeIds = (p.bakeIds || []).concat([ids[p.key]]);
       if (curve) q.bakeCurve = _cloneCurve(curve);
+      if (bakeMode) q.bakeMode = bakeMode;
     }
     return q;
   });
@@ -3684,7 +3698,7 @@ function renderUI(s) {
       var isValid    = validKeys.indexOf(k) >= 0;
       var brow       = isBakedRow ? (s.availableParams || []).filter(function(x){ return x.key === k; })[0] : null;
       var hasCurve   = !!(brow && brow.bakeCurve);
-      var replOk     = _replaceOk(brow, s.curve);
+      var replOk     = _replaceOk(brow, s.curve, s.curveMode);
       var stateKey   = (isSel ? 's' : '') + (isBakedRow ? 'b' : '') + (isValid ? 'v' : '') + (hasCurve ? 'c' : '') + (replOk ? 'r' : '') + (!isValid && !isBakedRow && _rowNearSec(s, k) !== null ? 'j' : '');
       // The Load Curve icon draws the baked curve: compared as its path, so a
       // Replace (a new curve with the same state key) redraws it
@@ -3786,12 +3800,13 @@ function renderUI(s) {
     var activeContexts = (s.selectedParamKeys || []).filter(function(k){
       return (s.validParamKeys || []).indexOf(k) >= 0 && s.paramContexts && s.paramContexts[k];
     });
-    var enabled = s.status === 'valid' && activeContexts.length > 0 && !s.isBaking;
+    var canReplGo = _goReplacesRows(s).length > 0;
+    var enabled = !s.isBaking && ((s.status === 'valid' && activeContexts.length > 0) || canReplGo);
     goBtn.classList.toggle('btn-disabled', !enabled);
     // Nothing selected yet: Go stays grey but its press selects everything
     // ready (see _goSelectsAll); go-select only swaps the not-allowed cursor
     // for a pointer
-    goBtn.classList.toggle('go-select', _goSelectsAll(s) || _goJumps(s));
+    goBtn.classList.toggle('go-select', !canReplGo && (_goSelectsAll(s) || _goJumps(s)));
     var goLabel = document.getElementById('go-label');
     // Change-only: isBaking is false on all but a handful of renders
     // A row's bolt shows its own spinner, not Go's
@@ -5236,7 +5251,7 @@ function initPanel() {
         });
         if (rBaked) {
           if (rrow.bakeCurve) _miniItem('Load Baked Curve', rIc(rels.curve), function() { _loadBakedCurve(rowKey); });
-          if (_replaceOk(rrow, rs.curve)) _miniItem('Replace with Current Curve', rIc(rels.replace), function() { _replaceBakeForKey(rowKey); });
+          if (_replaceOk(rrow, rs.curve, rs.curveMode)) _miniItem('Replace with Current Curve', rIc(rels.replace), function() { _replaceBakeForKey(rowKey); });
           _miniItem('Undo Bake', rIc(rels.undo), function() { _undoBakeForKey(rowKey); });
         }
         var rRule = document.createElement('div');
@@ -5501,14 +5516,21 @@ function initPanel() {
   if (goBtn) {
     _addPressState(goBtn); // mirrors hover as a class (the select-all highlight, see go-select)
     _attachTooltip(goBtn, function() {
-      if (_goSelectsAll(getState())) return 'Select all ready properties (press Go again to apply)';
-      if (_goJumps(getState())) return 'Jump to the nearest keyframe pair';
+      var st = getState();
+      if (_goReplacesRows(st).length > 0) return 'Update applied curve with the current graph/mode';
+      if (_goSelectsAll(st)) return 'Select all ready properties (press Go again to apply)';
+      if (_goJumps(st)) return 'Jump to the nearest keyframe pair';
       return goBtn.classList.contains('btn-disabled')
         ? 'Select a property that the playhead is over'
         : 'Apply the curve to the selected properties';
     });
     goBtn.addEventListener('click', function() {
       var s = getState();
+      var replRows = _goReplacesRows(s);
+      if (replRows.length > 0) {
+        replRows.forEach(function(r) { _replaceBakeForKey(r.key); });
+        return;
+      }
       if (_goSelectsAll(s)) { _selectAllValid(s); return; }
       if (_goJumps(s)) { _jumpToParam({ jumpSec: _nearestJumpParam(s).nearSec }); return; }
       var bakedKeys = (s.selectedParamKeys || [])
@@ -7626,6 +7648,33 @@ return {
 
   // Bezier
   sampleBezier: sampleBezier,
+  graphPointAt: function(t) {
+    var s = getState();
+    var c = s && s.curve ? s.curve : { p1x: 0.42, p1y: 0, p2x: 0.58, p2y: 1 };
+    var u = Math.max(0, Math.min(1, Number(t) || 0));
+    var valY = sampleBezier(u, c);
+    var W = _svgW || 300, H = _svgH || 260;
+    var plotY = valY;
+    if (_peakMode) {
+      var sm = _velSamples(c, 96), vmax = 0;
+      for (var i = 0; i < sm.length; i++) if (sm[i].v > vmax) vmax = sm[i].v;
+      if (!(vmax > 1e-9)) vmax = 1;
+      var eps = 1 / 96;
+      var u0 = Math.max(0, u - eps), u1 = Math.min(1, u + eps);
+      var vel = (sampleBezier(u1, c) - sampleBezier(u0, c)) / Math.max(1e-6, u1 - u0);
+      plotY = Math.max(0, Math.min(1, Math.abs(vel) / vmax));
+    }
+    var pt = normToSVG(u, plotY, W, H);
+    var topPt = normToSVG(u, 1, W, H);
+    var botPt = normToSVG(u, 0, W, H);
+    return {
+      valueY: valY,
+      cx: pt.cx,
+      cy: pt.cy,
+      topY: Math.min(topPt.cy, botPt.cy),
+      botY: Math.max(topPt.cy, botPt.cy)
+    };
+  },
 
   // Constants
   DONE_DISPLAY_MS:  DONE_DISPLAY_MS,
@@ -7657,6 +7706,7 @@ return {
   // Keep Go's label clear of the floating Undo button (bridge calls it when toggling Undo)
   fitGoForUndo: _fitGoForUndo,
   tlSpansAfterBake: _tlSpansAfterBake,
+  cloneCurve: _cloneCurve,
 };
 
 })();
