@@ -21,7 +21,7 @@
 
 ## Features
 
-- **13 Timeline Tools** in a compact, resizable vertical or horizontal toolbar styled like Premiere Pro's native Tools panel.
+- **16 Timeline Tools** in a compact, resizable vertical or horizontal toolbar styled like Premiere Pro's native Tools panel.
 - **Modifier Shortcuts**: Every multi-mode button supports **Click**, **Shift+Click**, **Ctrl+Click**, and **Alt+Click** for faster editing without extra buttons.
 - **Customize Everything**: Show/hide tools, drag-and-drop to reorder buttons directly on the toolbar or in Settings, pick custom accent colors, and bind custom keyboard shortcuts.
 - **Floating Native Feedback**: Rounded floating status toasts and 1-second hover previews that stay crisp outside the panel bounds.
@@ -42,9 +42,12 @@
 | **QC Check** | Close gaps and mark offline, disabled, or tiny clips | **Shift**: clear QC markers |
 | **Transparency Grid** | Toggle Program Monitor transparency checkerboard | **Alt**: reset to black screen (grid off) |
 | **Nested Clips** | Nest each selected clip individually | **Shift**: nest all into one · **Alt**: unnest back to timeline |
-| **Reverb Cut** | End audio at playhead or clip end with an echo tail | — |
+| **Reverb** | Apply FFmpeg convolution reverb with tail on a free audio track | Configure Space, Size, Mix, Tail & Mute in **Settings** |
 | **Delete Empty Tracks** | Remove all empty video and audio tracks | — |
-| **Graph Curve** | Open the bezier keyframe speed & ease curve editor window | **Modes**: **Bake** keyframes or **Handles** (native Bezier handles) |
+| **True Duplicate** | Create an independent, unlinked clone of nested clip(s) | — |
+| **Paste Image** | Save clipboard image to project `openClick Paste` folder & place on timeline | — |
+| **Step Delay** | Stagger stacked clips later per track (`+0`, `+1×`, `+2×`) | **Alt**: stagger upper clips earlier (`+0`, `-1×`, `-2×`) |
+| **Graph Curve** | Toggle the bezier keyframe speed & ease curve editor window with Play preview | **Modes**: **Bake**, **Smart** (keys + handles), or **Handles** |
 
 ---
 
