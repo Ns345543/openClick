@@ -906,6 +906,7 @@
         btn.style.removeProperty("--oc-btn-tint");
         btn.style.removeProperty("--oc-btn-tint-hover");
       }
+      refreshButtonTip(btn, id);
     }
     if (settingsButton) {
       toolbar.appendChild(settingsButton);
@@ -1011,7 +1012,100 @@
     } catch (eWin) {}
   }
 
+  var heldAlphaKey = "";
+  var cachedKeysExe = null;
+
+  function keysExePath() {
+    if (cachedKeysExe !== null) return cachedKeysExe;
+    try {
+      var path = window.require("path");
+      var fs = window.require("fs");
+      var p = path.join(extensionRoot().replace(/\//g, "\\"), "helper", "openclick-keys.exe");
+      cachedKeysExe = fs.existsSync(p) ? p : "";
+    } catch (e) {
+      cachedKeysExe = "";
+    }
+    return cachedKeysExe;
+  }
+
+  function queryOSHeldKeys() {
+    var out = { ctrl: false, shift: false, alt: false, key: "" };
+    try {
+      var exe = keysExePath();
+      if (!exe) return out;
+      var raw = window.require("child_process").execFileSync(exe, [], {
+        encoding: "utf8",
+        timeout: 450,
+        windowsHide: true
+      });
+      var mCtrl = /ctrl=1/.test(raw);
+      var mShift = /shift=1/.test(raw);
+      var mAlt = /alt=1/.test(raw);
+      var mKey = /key=([A-Za-z0-9])/.exec(raw);
+      out.ctrl = mCtrl;
+      out.shift = mShift;
+      out.alt = mAlt;
+      out.key = mKey ? mKey[1].toUpperCase() : "";
+    } catch (eOs) {}
+    return out;
+  }
+
+  function findCfgTool(toolId) {
+    var cfg = window.OpenClickConfig;
+    if (!cfg || !cfg.TOOLS) return null;
+    for (var i = 0; i < cfg.TOOLS.length; i++) {
+      if (cfg.TOOLS[i].id === toolId) return cfg.TOOLS[i];
+    }
+    return null;
+  }
+
+  function refreshButtonTip(btn, toolId) {
+    if (!btn) return;
+    var baseTip = btn.getAttribute("data-base-tip");
+    if (!baseTip) return;
+    var cfg = window.OpenClickConfig;
+    var tool = findCfgTool(toolId);
+    if (!cfg || !tool || !tool.modes || !currentSettings || !currentSettings.clickBindings) {
+      btn.setAttribute("data-tip", baseTip);
+      return;
+    }
+    var hasCustom = false;
+    for (var i = 0; i < tool.modes.length; i++) {
+      var m = tool.modes[i];
+      if (currentSettings.clickBindings[m.id] &&
+          cfg.normalizeClickCombo(currentSettings.clickBindings[m.id]) !== cfg.normalizeClickCombo(m.click || "click")) {
+        hasCustom = true;
+        break;
+      }
+    }
+    if (!hasCustom) {
+      btn.setAttribute("data-tip", baseTip);
+      return;
+    }
+    var parts = [];
+    for (var j = 0; j < tool.modes.length; j++) {
+      var mode = tool.modes[j];
+      var lbl = cfg.formatClickComboLabel(cfg.getModeClickCombo(currentSettings, mode));
+      parts.push(lbl + ": " + mode.name);
+    }
+    btn.setAttribute("data-tip", tool.name + "\n" + parts.join(" · "));
+  }
+
+  function toolHasAlphaClickBinding(tool) {
+    var cfg = window.OpenClickConfig;
+    if (!cfg || !tool || !tool.modes) return false;
+    for (var i = 0; i < tool.modes.length; i++) {
+      var combo = cfg.getModeClickCombo(currentSettings, tool.modes[i]);
+      if (cfg.clickComboHasAlphaNum && cfg.clickComboHasAlphaNum(combo)) return true;
+    }
+    return false;
+  }
+
   function formatKeyCombo(e) {
+    var cfg = window.OpenClickConfig;
+    if (cfg && typeof cfg.formatKeyComboFromEvent === "function") {
+      return cfg.formatKeyComboFromEvent(e);
+    }
     var key = e.key;
     if (!key || key === "Control" || key === "Shift" || key === "Alt" || key === "Meta") return "";
     var parts = [];
@@ -1057,7 +1151,48 @@
     else if (modeId === "open-curve") openCurveWindow();
   }
 
+  function dispatchToolClick(toolId, event) {
+    var cfg = window.OpenClickConfig;
+    var tool = findCfgTool(toolId);
+    if (!cfg || !tool || !tool.modes || !tool.modes.length || typeof cfg.getModeClickCombo !== "function") {
+      return false;
+    }
+    var ctrl = !!(event && (event.ctrlKey || event.metaKey));
+    var shift = !!(event && event.shiftKey);
+    var alt = !!(event && event.altKey);
+    var alpha = heldAlphaKey || "";
+
+    if (!alpha && toolHasAlphaClickBinding(tool)) {
+      var os = queryOSHeldKeys();
+      if (os.key) alpha = os.key;
+      if (os.ctrl) ctrl = true;
+      if (os.shift) shift = true;
+      if (os.alt) alt = true;
+    }
+
+    var combo = cfg.makeClickCombo(ctrl, shift, alt, alpha);
+    var modOnlyCombo = alpha ? cfg.makeClickCombo(ctrl, shift, alt, "") : combo;
+    var exactMatch = null;
+    var modMatch = null;
+    var plainMatch = null;
+    for (var i = 0; i < tool.modes.length; i++) {
+      var mode = tool.modes[i];
+      var bound = cfg.getModeClickCombo(currentSettings, mode);
+      if (!exactMatch && bound === combo) exactMatch = mode;
+      if (!modMatch && bound === modOnlyCombo) modMatch = mode;
+      if (!plainMatch && bound === "click") plainMatch = mode;
+    }
+    var chosen = exactMatch || modMatch || plainMatch || tool.modes[0];
+    runShortcutMode(chosen.id);
+    return true;
+  }
+
   document.addEventListener("keydown", function (e) {
+    var cfg = window.OpenClickConfig;
+    if (cfg && typeof cfg.extractAlphaNumKey === "function") {
+      var alpha = cfg.extractAlphaNumKey(e);
+      if (alpha) heldAlphaKey = alpha;
+    }
     var combo = formatKeyCombo(e);
     if (combo && currentSettings && currentSettings.shortcuts) {
       for (var modeId in currentSettings.shortcuts) {
@@ -1083,22 +1218,43 @@
     }
   });
 
-  if (layerButton) layerButton.addEventListener("click", addLayer);
-  if (colorMatteButton) colorMatteButton.addEventListener("click", colorMatte);
-  if (newSeqButton) newSeqButton.addEventListener("click", newSequence);
-  if (staircaseButton) staircaseButton.addEventListener("click", staircaseClips);
-  if (freezeButton) freezeButton.addEventListener("click", freezeFrame);
-  if (fitButton) fitButton.addEventListener("click", fitFrame);
-  if (attrButton) attrButton.addEventListener("click", clipAttributes);
-  if (qcButton) qcButton.addEventListener("click", qcCheck);
-  if (gridButton) gridButton.addEventListener("click", toggleTransparencyGrid);
-  if (nestButton) nestButton.addEventListener("click", nestClips);
-  if (reverbButton) reverbButton.addEventListener("click", reverbCut);
-  if (deleteTracksButton) deleteTracksButton.addEventListener("click", deleteEmptyTracks);
-  if (trueDupButton) trueDupButton.addEventListener("click", trueDuplicate);
-  if (pasteImgButton) pasteImgButton.addEventListener("click", pasteImage);
-  if (stepDelayButton) stepDelayButton.addEventListener("click", stepDelay);
-  if (curveButton) curveButton.addEventListener("click", openCurveWindow);
+  document.addEventListener("keyup", function (e) {
+    var cfg = window.OpenClickConfig;
+    if (cfg && typeof cfg.extractAlphaNumKey === "function") {
+      var alpha = cfg.extractAlphaNumKey(e);
+      if (alpha && heldAlphaKey === alpha) heldAlphaKey = "";
+    }
+  });
+
+  window.addEventListener("blur", function () {
+    heldAlphaKey = "";
+  });
+
+  function bindToolButton(btn, toolId) {
+    if (!btn) return;
+    btn.addEventListener("click", function (ev) {
+      if (!dispatchToolClick(toolId, ev)) {
+        runShortcutMode(toolId);
+      }
+    });
+  }
+
+  bindToolButton(layerButton, "add-layer");
+  bindToolButton(colorMatteButton, "color-matte");
+  bindToolButton(newSeqButton, "new-sequence");
+  bindToolButton(staircaseButton, "staircase-clips");
+  bindToolButton(freezeButton, "freeze-frame");
+  bindToolButton(fitButton, "fit-frame");
+  bindToolButton(attrButton, "clip-attributes");
+  bindToolButton(qcButton, "qc-check");
+  bindToolButton(gridButton, "transparency-grid");
+  bindToolButton(nestButton, "nest-clips");
+  bindToolButton(reverbButton, "reverb-cut");
+  bindToolButton(deleteTracksButton, "delete-empty-tracks");
+  bindToolButton(trueDupButton, "true-duplicate");
+  bindToolButton(pasteImgButton, "paste-image");
+  bindToolButton(stepDelayButton, "step-delay");
+  bindToolButton(curveButton, "open-curve");
   if (settingsButton) settingsButton.addEventListener("click", openSettingsWindow);
 
   // Native floating rounded hover tooltip (never clipped by narrow panel)
@@ -1156,7 +1312,9 @@
       var tipText = b.getAttribute("title");
       if (!tipText) return;
       b.removeAttribute("title");
+      b.setAttribute("data-base-tip", tipText);
       b.setAttribute("data-tip", tipText);
+      refreshButtonTip(b, b.getAttribute("data-tool-id"));
       b.addEventListener("mouseenter", function () {
         hideTip();
         tipTimer = setTimeout(function () {

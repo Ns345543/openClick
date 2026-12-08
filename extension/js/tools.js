@@ -176,7 +176,7 @@
   ];
 
   var STORAGE_KEY = "openClick.settings.v2";
-  var CURRENT_VERSION = "1.0.12";
+  var CURRENT_VERSION = "1.0.13";
   var RELEASES_API = "https://api.github.com/repos/Ns345543/openClick/releases/latest";
   var RELEASES_PAGE = "https://github.com/Ns345543/openClick/releases/latest";
 
@@ -345,8 +345,100 @@
       checkUpdates: true,
       lastNotifiedRelease: "",
       availableUpdate: "",
-      shortcuts: {}
+      shortcuts: {},
+      clickBindings: {}
     };
+  }
+
+  function extractAlphaNumKey(e) {
+    if (!e) return "";
+    var code = String(e.code || "");
+    var m = /^Key([A-Z])$/.exec(code);
+    if (m) return m[1];
+    m = /^Digit([0-9])$/.exec(code);
+    if (m) return m[1];
+    m = /^Numpad([0-9])$/.exec(code);
+    if (m) return m[1];
+    var key = String(e.key || "");
+    if (/^[a-z0-9]$/i.test(key)) return key.toUpperCase();
+    return "";
+  }
+
+  function formatKeyComboFromEvent(e) {
+    if (!e) return "";
+    var key = String(e.key || "");
+    if (!key || key === "Control" || key === "Shift" || key === "Alt" || key === "Meta") return "";
+    var alpha = extractAlphaNumKey(e);
+    var parts = [];
+    if (e.ctrlKey || e.metaKey) parts.push("Ctrl");
+    if (e.altKey) parts.push("Alt");
+    if (e.shiftKey) parts.push("Shift");
+    parts.push(alpha || (key.length === 1 ? key.toUpperCase() : key));
+    return parts.join("+");
+  }
+
+  function normalizeClickCombo(raw) {
+    var tokens = String(raw || "").toLowerCase().split("+");
+    var hasCtrl = false;
+    var hasShift = false;
+    var hasAlt = false;
+    var key = "";
+    for (var i = 0; i < tokens.length; i++) {
+      var tok = tokens[i].replace(/^\s+|\s+$/g, "");
+      if (!tok || tok === "click") continue;
+      if (tok === "ctrl" || tok === "control" || tok === "cmd" || tok === "meta") hasCtrl = true;
+      else if (tok === "shift") hasShift = true;
+      else if (tok === "alt" || tok === "option") hasAlt = true;
+      else if (/^[a-z0-9]$/.test(tok)) key = tok;
+    }
+    var out = [];
+    if (hasCtrl) out.push("ctrl");
+    if (hasShift) out.push("shift");
+    if (hasAlt) out.push("alt");
+    if (key) out.push(key);
+    return out.length ? out.join("+") : "click";
+  }
+
+  function makeClickCombo(ctrl, shift, alt, key) {
+    var out = [];
+    if (ctrl) out.push("ctrl");
+    if (shift) out.push("shift");
+    if (alt) out.push("alt");
+    var alpha = String(key || "").replace(/[^a-z0-9]/gi, "").slice(0, 1).toLowerCase();
+    if (alpha) out.push(alpha);
+    return out.length ? out.join("+") : "click";
+  }
+
+  function formatClickComboLabel(combo) {
+    var norm = normalizeClickCombo(combo);
+    if (norm === "click") return "Click";
+    var parts = norm.split("+");
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if (p === "ctrl") out.push("Ctrl");
+      else if (p === "shift") out.push("Shift");
+      else if (p === "alt") out.push("Alt");
+      else out.push(p.toUpperCase());
+    }
+    out.push("Click");
+    return out.join("+");
+  }
+
+  function clickComboHasAlphaNum(combo) {
+    var norm = normalizeClickCombo(combo);
+    if (norm === "click") return false;
+    var parts = norm.split("+");
+    for (var i = 0; i < parts.length; i++) {
+      if (/^[a-z0-9]$/.test(parts[i])) return true;
+    }
+    return false;
+  }
+
+  function getModeClickCombo(settings, mode) {
+    var map = settings && settings.clickBindings ? settings.clickBindings : null;
+    var raw = map && map[mode.id] ? map[mode.id] : (mode && mode.click ? mode.click : "click");
+    return normalizeClickCombo(raw);
   }
 
   function clampInt(val, min, max, fallback) {
@@ -422,7 +514,8 @@
         checkUpdates: parsed.checkUpdates !== false,
         lastNotifiedRelease: typeof parsed.lastNotifiedRelease === "string" ? parsed.lastNotifiedRelease : "",
         availableUpdate: typeof parsed.availableUpdate === "string" ? parsed.availableUpdate : "",
-        shortcuts: parsed.shortcuts && typeof parsed.shortcuts === "object" ? parsed.shortcuts : {}
+        shortcuts: parsed.shortcuts && typeof parsed.shortcuts === "object" ? parsed.shortcuts : {},
+        clickBindings: parsed.clickBindings && typeof parsed.clickBindings === "object" ? parsed.clickBindings : {}
       };
     } catch (e) {
       return def;
@@ -460,6 +553,13 @@
     saveSettings: saveSettings,
     checkLatestRelease: checkLatestRelease,
     compareVersions: compareVersions,
-    openExternalUrl: openExternalUrl
+    openExternalUrl: openExternalUrl,
+    extractAlphaNumKey: extractAlphaNumKey,
+    formatKeyComboFromEvent: formatKeyComboFromEvent,
+    normalizeClickCombo: normalizeClickCombo,
+    makeClickCombo: makeClickCombo,
+    formatClickComboLabel: formatClickComboLabel,
+    clickComboHasAlphaNum: clickComboHasAlphaNum,
+    getModeClickCombo: getModeClickCombo
   };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -13,7 +13,7 @@
       <img class="brand-icon" src="assets/icon.png" alt="">
       <span class="brand-title">openClick</span>
       <span class="brand-divider" aria-hidden="true"></span>
-      <span class="brand-version">v1.0.12</span>
+      <span class="brand-version">v1.0.13</span>
     </h1>
   </header>
 
@@ -45,8 +45,19 @@
     </section>
 
     <section class="page hidden" id="page-keys" role="tabpanel" aria-labelledby="tab-keys">
+      <div class="keys-hint">
+        <strong>Mouse Trigger:</strong> Click a trigger pill (like <strong>Shift+Click</strong>), hold <strong>Ctrl / Alt / Shift / letter / number</strong> and click it again to rebind.<br>
+        <strong>Panel Hotkey:</strong> Click a key button on the right to bind a keyboard shortcut. Press <strong>Esc</strong> to cancel.
+      </div>
+      <div class="keys-cols" aria-hidden="true">
+        <span>Tool / Action</span>
+        <span class="keys-cols-right">
+          <span>Mouse Trigger</span>
+          <span>Hotkey</span>
+        </span>
+      </div>
       <div class="group" id="keys-list"></div>
-      <p class="note">Click a shortcut to set or change it. Press Esc to cancel.</p>
+      <p class="note">Custom mouse triggers work when clicking toolbar buttons; conflicting triggers on the same tool swap automatically.</p>
     </section>
 
     <section class="page hidden" id="page-more" role="tabpanel" aria-labelledby="tab-more">
@@ -206,7 +217,7 @@
           <button type="button" class="switch" role="switch" id="opt-checkUpdates" aria-checked="true" aria-label="Check for updates on launch"></button>
         </div>
         <div class="row">
-          <span class="label" id="opt-updateStatus">openClick v1.0.12</span>
+          <span class="label" id="opt-updateStatus">openClick v1.0.13</span>
           <button type="button" class="pill" id="opt-checkNow">Check Now</button>
         </div>
       </div>

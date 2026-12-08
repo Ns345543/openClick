@@ -4,6 +4,9 @@
   var Cfg = window.OpenClickConfig;
   var state = Cfg.loadSettings();
   var recordingTarget = null;
+  var recordingClickTarget = null;
+  var recordingClickBtn = null;
+  var heldClickState = { ctrl: false, shift: false, alt: false, key: "" };
   var iconCounter = 0;
 
   var GRIP_SVG = '<svg viewBox="0 0 14 10" aria-hidden="true"><path d="M1,1.25 H13 M1,5 H13 M1,8.75 H13"/></svg>';
@@ -190,6 +193,7 @@
   }
 
   function formatCombo(e) {
+    if (Cfg.formatKeyComboFromEvent) return Cfg.formatKeyComboFromEvent(e);
     var key = e.key;
     if (!key || key === "Control" || key === "Shift" || key === "Alt" || key === "Meta") return "";
     var parts = [];
@@ -200,10 +204,80 @@
     return parts.join("+");
   }
 
+  function resetHeldClickState() {
+    heldClickState.ctrl = false;
+    heldClickState.shift = false;
+    heldClickState.alt = false;
+    heldClickState.key = "";
+  }
+
+  function currentHeldClickLabel() {
+    if (Cfg.makeClickCombo && Cfg.formatClickComboLabel) {
+      var previewCombo = Cfg.makeClickCombo(
+        heldClickState.ctrl,
+        heldClickState.shift,
+        heldClickState.alt,
+        heldClickState.key
+      );
+      if (previewCombo !== "click") {
+        return Cfg.formatClickComboLabel(previewCombo) + "…";
+      }
+    }
+    return "Hold keys & Click";
+  }
+
+  function updateRecordingClickPreview() {
+    if (recordingClickBtn && recordingClickTarget) {
+      recordingClickBtn.textContent = currentHeldClickLabel();
+    }
+  }
+
+  function findModeEntry(modeId) {
+    for (var i = 0; i < Cfg.TOOLS.length; i++) {
+      var tObj = Cfg.TOOLS[i];
+      if (!tObj || !tObj.modes) continue;
+      for (var m = 0; m < tObj.modes.length; m++) {
+        if (tObj.modes[m].id === modeId) return { tool: tObj, mode: tObj.modes[m] };
+      }
+    }
+    return null;
+  }
+
+  function assignClickBinding(tool, mode, rawCombo) {
+    if (!state.clickBindings || typeof state.clickBindings !== "object") {
+      state.clickBindings = {};
+    }
+    var newCombo = Cfg.normalizeClickCombo ? Cfg.normalizeClickCombo(rawCombo) : String(rawCombo || "click");
+    var defCombo = Cfg.normalizeClickCombo ? Cfg.normalizeClickCombo(mode.click || "click") : (mode.click || "click");
+    var oldCombo = Cfg.getModeClickCombo ? Cfg.getModeClickCombo(state, mode) : defCombo;
+    if (newCombo === oldCombo) return;
+
+    if (tool && tool.modes) {
+      for (var i = 0; i < tool.modes.length; i++) {
+        var other = tool.modes[i];
+        if (!other || other.id === mode.id) continue;
+        var otherDef = Cfg.normalizeClickCombo ? Cfg.normalizeClickCombo(other.click || "click") : (other.click || "click");
+        var otherCur = Cfg.getModeClickCombo ? Cfg.getModeClickCombo(state, other) : otherDef;
+        if (otherCur === newCombo) {
+          if (oldCombo === otherDef) delete state.clickBindings[other.id];
+          else state.clickBindings[other.id] = oldCombo;
+          break;
+        }
+      }
+    }
+
+    if (newCombo === defCombo) {
+      delete state.clickBindings[mode.id];
+    } else {
+      state.clickBindings[mode.id] = newCombo;
+    }
+  }
+
   function renderKeysPage() {
     var list = document.getElementById("keys-list");
     if (!list) return;
     list.innerHTML = "";
+    recordingClickBtn = null;
 
     for (var i = 0; i < state.order.length; i++) {
       var tool = toolById(state.order[i]);
@@ -230,40 +304,113 @@
           var controls = document.createElement("div");
           controls.className = "row-controls";
 
-          var badge = clickBadge(mode.click);
-          if (badge) {
-            var cap = document.createElement("span");
-            cap.className = "click-cap";
-            cap.textContent = badge;
-            controls.appendChild(cap);
+          // Mouse trigger (+Click) slot
+          var defClickCombo = Cfg.normalizeClickCombo ? Cfg.normalizeClickCombo(mode.click || "click") : (mode.click || "click");
+          var curClickCombo = Cfg.getModeClickCombo ? Cfg.getModeClickCombo(state, mode) : defClickCombo;
+          var hasCustomClick = curClickCombo !== defClickCombo;
+          var isRecClick = recordingClickTarget === mode.id;
+
+          var clickSlot = document.createElement("div");
+          clickSlot.className = "click-slot";
+
+          var clickBtn = document.createElement("button");
+          clickBtn.type = "button";
+          clickBtn.className = "click-btn" +
+            (curClickCombo === "click" && !isRecClick ? " is-plain" : "") +
+            (hasCustomClick ? " has-custom" : "") +
+            (isRecClick ? " recording" : "");
+          clickBtn.textContent = isRecClick
+            ? currentHeldClickLabel()
+            : (Cfg.formatClickComboLabel ? Cfg.formatClickComboLabel(curClickCombo) : (clickBadge(curClickCombo) || "Click"));
+          clickBtn.title = isRecClick
+            ? "Hold Ctrl / Alt / Shift / letter / number and click here (Esc to cancel)"
+            : "Click to customize mouse trigger (Ctrl / Alt / Shift / key + Click)";
+
+          if (isRecClick) {
+            recordingClickBtn = clickBtn;
           }
 
+          clickBtn.addEventListener("click", function (ev) {
+            if (recordingClickTarget === mode.id) {
+              var combo = Cfg.makeClickCombo
+                ? Cfg.makeClickCombo(
+                    !!(ev.ctrlKey || ev.metaKey || heldClickState.ctrl),
+                    !!(ev.shiftKey || heldClickState.shift),
+                    !!(ev.altKey || heldClickState.alt),
+                    heldClickState.key
+                  )
+                : "click";
+              recordingClickTarget = null;
+              resetHeldClickState();
+              assignClickBinding(tObj, mode, combo);
+              commit(true);
+              return;
+            }
+            recordingTarget = null;
+            recordingClickTarget = mode.id;
+            resetHeldClickState();
+            renderKeysPage();
+          });
+          clickSlot.appendChild(clickBtn);
+
+          var clickReset = document.createElement("button");
+          clickReset.type = "button";
+          clickReset.className = "key-clear" + (hasCustomClick ? "" : " spacer");
+          clickReset.textContent = "↺";
+          clickReset.title = hasCustomClick ? "Restore default (" + (Cfg.formatClickComboLabel ? Cfg.formatClickComboLabel(defClickCombo) : defClickCombo) + ")" : "";
+          if (hasCustomClick) {
+            clickReset.addEventListener("click", function () {
+              assignClickBinding(tObj, mode, defClickCombo);
+              if (recordingClickTarget === mode.id) {
+                recordingClickTarget = null;
+                resetHeldClickState();
+              }
+              commit(true);
+            });
+          } else {
+            clickReset.tabIndex = -1;
+            clickReset.setAttribute("aria-hidden", "true");
+          }
+          clickSlot.appendChild(clickReset);
+          controls.appendChild(clickSlot);
+
+          // Keyboard hotkey slot
+          var keySlot = document.createElement("div");
+          keySlot.className = "key-slot";
+
           var hasKey = !!state.shortcuts[mode.id];
+          var isRecKey = recordingTarget === mode.id;
           var btn = document.createElement("button");
           btn.type = "button";
-          btn.className = "key-btn" + (hasKey ? " has-key" : "") + (recordingTarget === mode.id ? " recording" : "");
-          btn.textContent = recordingTarget === mode.id
+          btn.className = "key-btn" + (hasKey ? " has-key" : "") + (isRecKey ? " recording" : "");
+          btn.textContent = isRecKey
             ? "Press keys..."
             : (state.shortcuts[mode.id] || "None");
           btn.addEventListener("click", function () {
+            recordingClickTarget = null;
+            resetHeldClickState();
             recordingTarget = recordingTarget === mode.id ? null : mode.id;
             renderKeysPage();
           });
-          controls.appendChild(btn);
+          keySlot.appendChild(btn);
 
+          var clear = document.createElement("button");
+          clear.type = "button";
+          clear.className = "key-clear" + (hasKey ? "" : " spacer");
+          clear.textContent = "✕";
+          clear.title = hasKey ? "Clear hotkey" : "";
           if (hasKey) {
-            var clear = document.createElement("button");
-            clear.type = "button";
-            clear.className = "key-clear";
-            clear.textContent = "✕";
-            clear.title = "Clear shortcut";
             clear.addEventListener("click", function () {
               delete state.shortcuts[mode.id];
               if (recordingTarget === mode.id) recordingTarget = null;
-              commit(false);
+              commit(true);
             });
-            controls.appendChild(clear);
+          } else {
+            clear.tabIndex = -1;
+            clear.setAttribute("aria-hidden", "true");
           }
+          keySlot.appendChild(clear);
+          controls.appendChild(keySlot);
 
           row.appendChild(main);
           row.appendChild(controls);
@@ -356,7 +503,7 @@
 
   function updateUI(rebuildOrder) {
     updateButtonsPage(rebuildOrder);
-    if (rebuildOrder || recordingTarget !== null) renderKeysPage();
+    if (rebuildOrder || recordingTarget !== null || recordingClickTarget !== null) renderKeysPage();
     updateOptionsPage();
   }
 
@@ -480,11 +627,47 @@
     resetBtn.addEventListener("click", function () {
       state = Cfg.defaultSettings();
       recordingTarget = null;
+      recordingClickTarget = null;
+      resetHeldClickState();
       commit(true);
     });
   }
 
+  document.addEventListener("mousedown", function (e) {
+    if (!recordingTarget && !recordingClickTarget) return;
+    var el = e.target;
+    if (el && typeof el.closest === "function" && el.closest(".click-btn.recording, .key-btn.recording")) {
+      return;
+    }
+    recordingTarget = null;
+    recordingClickTarget = null;
+    resetHeldClickState();
+    renderKeysPage();
+  });
+
   document.addEventListener("keydown", function (e) {
+    if (recordingClickTarget) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        recordingClickTarget = null;
+        resetHeldClickState();
+        renderKeysPage();
+        return;
+      }
+      heldClickState.ctrl = !!(e.ctrlKey || e.metaKey);
+      heldClickState.shift = !!e.shiftKey;
+      heldClickState.alt = !!e.altKey;
+      var alpha = Cfg.extractAlphaNumKey ? Cfg.extractAlphaNumKey(e) : "";
+      if (alpha) {
+        heldClickState.key = alpha;
+        e.preventDefault();
+      } else if (heldClickState.alt) {
+        e.preventDefault();
+      }
+      updateRecordingClickPreview();
+      return;
+    }
+
     if (!recordingTarget) return;
     e.preventDefault();
     if (e.key === "Escape") {
@@ -497,6 +680,24 @@
     state.shortcuts[recordingTarget] = combo;
     recordingTarget = null;
     commit(true);
+  });
+
+  document.addEventListener("keyup", function (e) {
+    if (!recordingClickTarget) return;
+    heldClickState.ctrl = !!(e.ctrlKey || e.metaKey);
+    heldClickState.shift = !!e.shiftKey;
+    heldClickState.alt = !!e.altKey;
+    var alpha = Cfg.extractAlphaNumKey ? Cfg.extractAlphaNumKey(e) : "";
+    if (alpha && heldClickState.key === alpha) {
+      heldClickState.key = "";
+    }
+    updateRecordingClickPreview();
+  });
+
+  window.addEventListener("blur", function () {
+    if (!recordingClickTarget) return;
+    resetHeldClickState();
+    updateRecordingClickPreview();
   });
 
   // Keep Settings synced if user drags buttons in the panel.
