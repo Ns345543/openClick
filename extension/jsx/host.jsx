@@ -1885,26 +1885,84 @@
         }
     }
 
-    function buildNestPlans(sequence, combined) {
-        var entries = allClipEntries(sequence);
-        var byNodeId = {};
-        var audioEntries = [];
+    // Scan only the tracks until every selected item has been mapped to its
+    // trackIndex and timing, avoiding four DOM reads per unselected clip on long
+    // timelines.
+    function locateSelectedEntries(sequence, selectedItems) {
+        var wanted = {};
+        var totalWanted = 0;
         var i;
-        for (i = 0; i < entries.length; i++) {
-            var entry = entries[i];
-            if (entry.nodeId) byNodeId[entry.nodeId] = entry;
-            if (entry.type === "audio") audioEntries.push(entry);
+        for (i = 0; i < selectedItems.length; i++) {
+            var sId = clipNodeId(selectedItems[i]);
+            if (!sId || wanted[sId]) continue;
+            wanted[sId] = true;
+            totalWanted++;
         }
 
+        var entries = [];
+        var byNodeId = {};
+        var audioEntries = [];
+        var remaining = totalWanted;
+        var groups = [
+            { type: "video", tracks: sequence.videoTracks },
+            { type: "audio", tracks: sequence.audioTracks }
+        ];
+        for (var g = 0; g < groups.length && remaining > 0; g++) {
+            var trackCount = 0;
+            try { trackCount = groups[g].tracks.numTracks; } catch (eCount) { trackCount = 0; }
+            for (var t = 0; t < trackCount && remaining > 0; t++) {
+                var track = groups[g].tracks[t];
+                var clipCount = 0;
+                try { clipCount = track.clips.numItems; } catch (eClips) { clipCount = 0; }
+                for (var c = 0; c < clipCount && remaining > 0; c++) {
+                    var clip = track.clips[c];
+                    var nodeId = clipNodeId(clip);
+                    if (!nodeId || !wanted[nodeId] || byNodeId[nodeId]) continue;
+                    var entry = {
+                        type: groups[g].type,
+                        trackIndex: t,
+                        track: track,
+                        clip: clip,
+                        nodeId: nodeId,
+                        projectItemNodeId: clipProjectItemId(clip),
+                        startTicks: ticksOf(clip.start),
+                        endTicks: ticksOf(clip.end),
+                        inTicks: NaN,
+                        outTicks: NaN
+                    };
+                    entries.push(entry);
+                    byNodeId[nodeId] = entry;
+                    if (entry.type === "audio") audioEntries.push(entry);
+                    remaining--;
+                }
+            }
+        }
+        return {
+            entries: entries,
+            byNodeId: byNodeId,
+            audioEntries: audioEntries,
+            selectedIdMap: wanted
+        };
+    }
+
+    function deselectSequenceClips(sequence) {
+        var current = selectionItems(sequence);
+        for (var i = 0; i < current.length; i++) {
+            try { current[i].setSelected(false, true); } catch (eDeselect) {}
+        }
+    }
+
+    function buildNestPlans(sequence, combined) {
         var selected = selectionItems(sequence);
         if (selected.length === 0) {
             failNest("NO_SELECTION", "Please select a video or audio clip first.");
         }
-        var selectedIdMap = {};
-        for (i = 0; i < selected.length; i++) {
-            var sId = clipNodeId(selected[i]);
-            if (sId) selectedIdMap[sId] = true;
-        }
+        var located = locateSelectedEntries(sequence, selected);
+        var entries = located.entries;
+        var byNodeId = located.byNodeId;
+        var audioEntries = located.audioEntries;
+        var selectedIdMap = located.selectedIdMap;
+        var i;
         var selectedVideo = videoItemsOf(selected);
         var selectedAudioOnly = selectedVideo.length === 0 ? audioItemsOf(selected) : [];
         if (selectedVideo.length === 0 && selectedAudioOnly.length === 0) {
@@ -2196,7 +2254,34 @@
         return { plans: plans, entries: entries, byNodeId: byNodeId };
     }
 
-    function validateNestPlan(sequence, plan, entries) {
+    // Cache touched tracks across plans so nesting N clips on the same track
+    // scans each track's clips once instead of N times.
+    function cachedTrackRangeScan(sequence, cache, type, index) {
+        var key = type + ":" + index;
+        if (cache[key]) return cache[key];
+        var tracks = type === "video" ? sequence.videoTracks : sequence.audioTracks;
+        var track = null;
+        try { track = tracks[index]; } catch (eTrack) { track = null; }
+        var info = { track: track, locked: false, clips: [] };
+        if (track) {
+            info.locked = trackIsLocked(track);
+            var count = 0;
+            try { count = track.clips.numItems; } catch (eC) { count = 0; }
+            for (var c = 0; c < count; c++) {
+                var clip = track.clips[c];
+                info.clips.push({
+                    nodeId: clipNodeId(clip),
+                    startTicks: ticksOf(clip.start),
+                    endTicks: ticksOf(clip.end)
+                });
+            }
+        }
+        cache[key] = info;
+        return info;
+    }
+
+    function validateNestPlan(sequence, plan, entries, trackCache) {
+        var cache = trackCache || {};
         var allowed = {};
         var i;
         for (i = 0; i < plan.videoJobs.length; i++) allowed[plan.videoJobs[i].nodeId] = true;
@@ -2204,20 +2289,15 @@
 
         for (i = 0; i < plan.videoTrackIndices.length; i++) {
             var videoIndex = plan.videoTrackIndices[i];
-            var videoTrack = null;
-            try { videoTrack = sequence.videoTracks[videoIndex]; } catch (eV) { videoTrack = null; }
-            if (!videoTrack) failNest("TRACK_MISSING", "A selected video track is unavailable.");
-            if (trackIsLocked(videoTrack)) {
+            var vInfo = cachedTrackRangeScan(sequence, cache, "video", videoIndex);
+            if (!vInfo.track) failNest("TRACK_MISSING", "A selected video track is unavailable.");
+            if (vInfo.locked) {
                 failNest("TRACK_LOCKED", "Unlock " + nestTrackLabel("video", videoIndex) + " before nesting.");
             }
-            var videoCount = 0;
-            try { videoCount = videoTrack.clips.numItems; } catch (eVC) { videoCount = 0; }
-            for (var v = 0; v < videoCount; v++) {
-                var videoClip = videoTrack.clips[v];
-                var vStart = ticksOf(videoClip.start);
-                var vEnd = ticksOf(videoClip.end);
-                if (!rangesOverlap(vStart, vEnd, plan.startTicks, plan.endTicks)) continue;
-                if (!allowed[clipNodeId(videoClip)]) {
+            for (var v = 0; v < vInfo.clips.length; v++) {
+                var vClip = vInfo.clips[v];
+                if (!rangesOverlap(vClip.startTicks, vClip.endTicks, plan.startTicks, plan.endTicks)) continue;
+                if (!allowed[vClip.nodeId]) {
                     failNest("RANGE_CONFLICT", "Another clip is inside the selected range on " +
                         nestTrackLabel("video", videoIndex) + ". Move it or include it in the selection.");
                 }
@@ -2226,20 +2306,15 @@
 
         for (i = 0; i < plan.audioTrackIndices.length; i++) {
             var audioIndex = plan.audioTrackIndices[i];
-            var audioTrack = null;
-            try { audioTrack = sequence.audioTracks[audioIndex]; } catch (eA) { audioTrack = null; }
-            if (!audioTrack) failNest("TRACK_MISSING", "A selected audio track is unavailable.");
-            if (trackIsLocked(audioTrack)) {
+            var aInfo = cachedTrackRangeScan(sequence, cache, "audio", audioIndex);
+            if (!aInfo.track) failNest("TRACK_MISSING", "A selected audio track is unavailable.");
+            if (aInfo.locked) {
                 failNest("TRACK_LOCKED", "Unlock " + nestTrackLabel("audio", audioIndex) + " before nesting.");
             }
-            var audioCount = 0;
-            try { audioCount = audioTrack.clips.numItems; } catch (eAC) { audioCount = 0; }
-            for (var a = 0; a < audioCount; a++) {
-                var audioClip = audioTrack.clips[a];
-                var aStart = ticksOf(audioClip.start);
-                var aEnd = ticksOf(audioClip.end);
-                if (!rangesOverlap(aStart, aEnd, plan.startTicks, plan.endTicks)) continue;
-                if (!allowed[clipNodeId(audioClip)]) {
+            for (var a = 0; a < aInfo.clips.length; a++) {
+                var aClip = aInfo.clips[a];
+                if (!rangesOverlap(aClip.startTicks, aClip.endTicks, plan.startTicks, plan.endTicks)) continue;
+                if (!allowed[aClip.nodeId]) {
                     failNest("RANGE_CONFLICT", "Another audio clip is inside the selected range on " +
                         nestTrackLabel("audio", audioIndex) + ". Move it or include it in the selection.");
                 }
@@ -2337,6 +2412,151 @@
         }
         if (planCount > 1) name = name + " " + (index + 1);
         return name;
+    }
+
+    function setNestInOutRange(sequence, startTicks, endTicks, halfFrameSec) {
+        var inSec = startTicks / TICKS_PER_SECOND;
+        var outSec = endTicks / TICKS_PER_SECOND;
+        sequence.setInPoint(inSec);
+        sequence.setOutPoint(outSec);
+
+        // Premiere can quantize In/Out inward by up to half a frame on non-grid
+        // cuts; mirror Excalibur's ±halfFrame nudge only if getInPoint/OutPoint drifted.
+        if (halfFrameSec > 0) {
+            try {
+                var actualIn = sequence.getInPointAsTime ? ticksOf(sequence.getInPointAsTime()) : Math.round(parseFloat(sequence.getInPoint()) * TICKS_PER_SECOND);
+                if (isFinite(actualIn) && actualIn > startTicks + NEST_TOLERANCE_TICKS) {
+                    sequence.setInPoint(inSec - halfFrameSec);
+                }
+            } catch (eInCheck) {}
+            try {
+                var actualOut = sequence.getOutPointAsTime ? ticksOf(sequence.getOutPointAsTime()) : Math.round(parseFloat(sequence.getOutPoint()) * TICKS_PER_SECOND);
+                if (isFinite(actualOut) && actualOut < endTicks - NEST_TOLERANCE_TICKS) {
+                    sequence.setOutPoint(outSec + halfFrameSec);
+                }
+            } catch (eOutCheck) {}
+        }
+    }
+
+    function applyTargetingDiff(sequence, ctx, videoSet, audioSet) {
+        if (!ctx.savedTargeting || !ctx.savedTargeting.supported) return;
+        if (!ctx.currentTargeting) {
+            ctx.currentTargeting = {
+                video: ctx.savedTargeting.video.slice(),
+                audio: ctx.savedTargeting.audio.slice()
+            };
+        }
+        var t;
+        for (t = 0; t < ctx.currentTargeting.video.length; t++) {
+            var wantV = !!videoSet[t];
+            if (ctx.currentTargeting.video[t] === wantV) continue;
+            try {
+                sequence.videoTracks[t].setTargeted(wantV, true);
+                ctx.currentTargeting.video[t] = wantV;
+            } catch (eTv) {}
+        }
+        for (t = 0; t < ctx.currentTargeting.audio.length; t++) {
+            var wantA = !!audioSet[t];
+            if (ctx.currentTargeting.audio[t] === wantA) continue;
+            try {
+                sequence.audioTracks[t].setTargeted(wantA, true);
+                ctx.currentTargeting.audio[t] = wantA;
+            } catch (eTa) {}
+        }
+    }
+
+    // Prune any unselected overlapping clips that createSubsequence(true) or
+    // shared tracks may have pulled into the new subsequence, then verify in
+    // the same pass.
+    function pruneAndVerifyNested(nested, plan) {
+        var wantedDuration = plan.endTicks - plan.startTicks;
+        var groups = [
+            { type: "video", tracks: nested.videoTracks },
+            { type: "audio", tracks: nested.audioTracks }
+        ];
+        var used = [];
+        var maxEnd = 0;
+        var g, t, c, j;
+        for (g = 0; g < groups.length; g++) {
+            var tCount = 0;
+            try { tCount = groups[g].tracks.numTracks; } catch (eTc) { tCount = 0; }
+            for (t = 0; t < tCount; t++) {
+                var track = groups[g].tracks[t];
+                var cCount = 0;
+                try { cCount = track.clips.numItems; } catch (eCc) { cCount = 0; }
+                for (c = cCount - 1; c >= 0; c--) {
+                    var clip = track.clips[c];
+                    var itemId = clipProjectItemId(clip);
+                    var sTicks = ticksOf(clip.start);
+                    var eTicks = ticksOf(clip.end);
+                    var matchedIdx = -1;
+                    for (j = 0; j < plan.expected.length; j++) {
+                        if (used[j]) continue;
+                        var want = plan.expected[j];
+                        if (groups[g].type !== want.type) continue;
+                        if (itemId !== want.projectItemNodeId) continue;
+                        if (Math.abs(sTicks - want.startTicks) > NEST_TOLERANCE_TICKS) continue;
+                        if (Math.abs(eTicks - want.endTicks) > NEST_TOLERANCE_TICKS) continue;
+                        matchedIdx = j;
+                        break;
+                    }
+                    if (matchedIdx >= 0) {
+                        used[matchedIdx] = true;
+                        if (isFinite(eTicks) && eTicks > maxEnd) maxEnd = eTicks;
+                    } else {
+                        try { clip.remove(0, 0); } catch (eRm) {}
+                    }
+                }
+            }
+        }
+        for (j = 0; j < plan.expected.length; j++) {
+            if (!used[j]) {
+                return { ok: false, code: "NEST_CONTENT_MISMATCH", message: "The nested sequence did not contain the selected clip exactly." };
+            }
+        }
+        if (!isFinite(maxEnd) || Math.abs(maxEnd - wantedDuration) > NEST_TOLERANCE_TICKS) {
+            return { ok: false, code: "NEST_DURATION_MISMATCH", message: "The nested sequence's timing did not match the selected clip." };
+        }
+        var itemDuration = nestItemDurationTicks(plan.nestedItem);
+        if (isFinite(itemDuration) && Math.abs(itemDuration - wantedDuration) > NEST_TOLERANCE_TICKS) {
+            return { ok: false, code: "NEST_DURATION_MISMATCH", message: "The nested sequence's duration did not match the selected clip." };
+        }
+        return { ok: true, code: "OK", message: "" };
+    }
+
+    function createIndividualNestFast(ctx, plan, index, planCount) {
+        var sequence = ctx.sequence;
+        activateSequence(ctx.project, sequence);
+        if (ctx.savedTargeting && ctx.savedTargeting.supported) {
+            applyTargetingDiff(sequence, ctx, plan.videoTrackSet, plan.audioTrackSet);
+        }
+        setNestInOutRange(sequence, plan.startTicks, plan.endTicks, ctx.halfFrameSec || 0);
+
+        var ignoreTargeting = !(ctx.savedTargeting && ctx.savedTargeting.supported);
+        var nested = null;
+        try { nested = sequence.createSubsequence(ignoreTargeting); } catch (eCreate) { nested = null; }
+        if (!nested) {
+            failNest("SUBSEQUENCE_FAILED", "Could not create a nested sequence for a selected clip.");
+        }
+
+        plan.nested = nested;
+        plan.nestedItem = null;
+        try { plan.nestedItem = nested.projectItem; } catch (eItem) { plan.nestedItem = null; }
+        if (!plan.nestedItem) {
+            failNest("SUBSEQUENCE_FAILED", "Could not prepare the nested sequence.");
+        }
+        plan.nestedItemNodeId = clipNodeId(plan.nestedItem);
+        if (!plan.nestedItemNodeId) {
+            failNest("SUBSEQUENCE_FAILED", "Could not read the nested sequence's identity.");
+        }
+
+        ctx.created.push(plan);
+        try { nested.name = nestSequenceName(sequence, plan, index, planCount); } catch (eName) {}
+
+        var check = pruneAndVerifyNested(nested, plan);
+        if (!check.ok) {
+            failNest(check.code, check.message);
+        }
     }
 
     function createNestPlanSubsequence(ctx, plan, index, planCount) {
@@ -2530,6 +2750,193 @@
             }
         }
         return null;
+    }
+
+    function findPlacedOnTrack(track, type, trackIndex, itemNodeId, plan, originalIdMap) {
+        if (!track) return { placed: null, extras: [], originalFound: false };
+        var count = 0;
+        try { count = track.clips.numItems; } catch (eC) { count = 0; }
+        var placed = null;
+        var extras = [];
+        var originalFound = false;
+        for (var c = 0; c < count; c++) {
+            var clip = track.clips[c];
+            var nId = clipNodeId(clip);
+            if (originalIdMap[nId]) {
+                originalFound = true;
+            }
+            var pId = clipProjectItemId(clip);
+            if (pId !== itemNodeId) continue;
+            var sTicks = ticksOf(clip.start);
+            var eTicks = ticksOf(clip.end);
+            if (!placed && Math.abs(sTicks - plan.startTicks) <= NEST_TOLERANCE_TICKS &&
+                Math.abs(eTicks - plan.endTicks) <= NEST_TOLERANCE_TICKS) {
+                placed = {
+                    type: type,
+                    trackIndex: trackIndex,
+                    clip: clip,
+                    nodeId: nId
+                };
+            } else if (rangesOverlap(sTicks, eTicks, plan.startTicks, plan.endTicks)) {
+                extras.push(clip);
+            }
+        }
+        return { placed: placed, extras: extras, originalFound: originalFound };
+    }
+
+    // Fast Excalibur-style overwriteClip placement for individual nests: targets
+    // and checks only the destination track(s) in a single pass instead of
+    // snapshotting and diffing all tracks multiple times per clip.
+    function insertIndividualNestFast(ctx, plan) {
+        var sequence = ctx.sequence;
+        var insertTime = new Time();
+        insertTime.ticks = String(plan.startTicks);
+        ctx.timelineTouched = true;
+
+        var wantsVideo = plan.videoJobs && plan.videoJobs.length > 0;
+        var wantsAudio = false;
+        var e;
+        for (e = 0; e < plan.expected.length; e++) {
+            if (plan.expected[e].type === "audio") { wantsAudio = true; break; }
+        }
+
+        if (ctx.savedTargeting && ctx.savedTargeting.supported) {
+            var vSet = {};
+            var aSet = {};
+            if (plan.destVideoTrackIndex >= 0) vSet[plan.destVideoTrackIndex] = true;
+            if (wantsAudio && plan.destAudioTrackIndex >= 0) aSet[plan.destAudioTrackIndex] = true;
+            applyTargetingDiff(sequence, ctx, vSet, aSet);
+        }
+
+        if (wantsVideo) {
+            var doVideoOverwrite = function () {
+                try {
+                    sequence.videoTracks[plan.destVideoTrackIndex].overwriteClip(plan.nestedItem, insertTime);
+                } catch (eOv) {}
+            };
+            if (!wantsAudio && !ctx.batchAudioLocked) {
+                withLockedTracks(sequence.audioTracks, doVideoOverwrite);
+            } else {
+                doVideoOverwrite();
+            }
+        } else {
+            var doAudioOverwrite = function () {
+                try {
+                    sequence.audioTracks[plan.destAudioTrackIndex].overwriteClip(plan.nestedItem, insertTime);
+                } catch (eAo) {}
+            };
+            if (!ctx.batchVideoLocked) {
+                withLockedTracks(sequence.videoTracks, doAudioOverwrite);
+            } else {
+                doAudioOverwrite();
+            }
+        }
+
+        plan.keepSequence = true;
+
+        var origMap = {};
+        var i;
+        for (i = 0; i < plan.videoJobs.length; i++) origMap[plan.videoJobs[i].nodeId] = true;
+        for (i = 0; i < plan.audioJobs.length; i++) origMap[plan.audioJobs[i].nodeId] = true;
+
+        var placedVideo = null;
+        if (wantsVideo) {
+            var vTrack = sequence.videoTracks[plan.destVideoTrackIndex];
+            var vRes = findPlacedOnTrack(vTrack, "video", plan.destVideoTrackIndex, plan.nestedItemNodeId, plan, origMap);
+            if (!vRes.placed) {
+                failNest("INSERT_FAILED", "A nested clip could not be placed on the timeline.");
+            }
+            if (vRes.originalFound) {
+                failNest("ORIGINAL_REMAINS", "An original clip could not be replaced. Check the timeline.");
+            }
+            for (i = 0; i < vRes.extras.length; i++) {
+                try { vRes.extras[i].remove(0, 0); } catch (eVExtra) {}
+            }
+            placedVideo = vRes.placed;
+            plan.insertedVideoNodeId = placedVideo.nodeId;
+        }
+
+        var placedAudio = null;
+        if (wantsAudio) {
+            var aTrack = sequence.audioTracks[plan.destAudioTrackIndex];
+            var aRes = findPlacedOnTrack(aTrack, "audio", plan.destAudioTrackIndex, plan.nestedItemNodeId, plan, origMap);
+            if (!aRes.placed) {
+                try { aTrack.overwriteClip(plan.nestedItem, insertTime); } catch (eAudioRetry) {}
+                aRes = findPlacedOnTrack(aTrack, "audio", plan.destAudioTrackIndex, plan.nestedItemNodeId, plan, origMap);
+            }
+            if (!aRes.placed) {
+                failNest("NEST_AUDIO_MISSING", "The nested clip's audio could not be placed.");
+            }
+            if (aRes.originalFound) {
+                failNest("ORIGINAL_REMAINS", "An original audio clip could not be replaced. Check the timeline.");
+            }
+            for (i = 0; i < aRes.extras.length; i++) {
+                try { aRes.extras[i].remove(0, 0); } catch (eAExtra) {}
+            }
+            placedAudio = aRes.placed;
+            plan.insertedAudioNodeId = placedAudio.nodeId;
+            ctx.expectedAudioNodeByItem[plan.nestedItemNodeId] = placedAudio.nodeId;
+
+            // videoTracks[v].overwriteClip can mirror linked audio onto audioTracks[v];
+            // prune that track right away if it differs from destAudioTrackIndex.
+            var aTrackCount = trackCountOf(sequence.audioTracks);
+            if (wantsVideo && aTrackCount > 0) {
+                var mirroredAudioIdx = plan.destVideoTrackIndex < aTrackCount ? plan.destVideoTrackIndex : (aTrackCount - 1);
+                if (mirroredAudioIdx >= 0 && mirroredAudioIdx !== plan.destAudioTrackIndex) {
+                    pruneNestedItemOnTrack(sequence.audioTracks[mirroredAudioIdx], plan.nestedItemNodeId, "");
+                }
+            }
+        } else {
+            ctx.expectedAudioNodeByItem[plan.nestedItemNodeId] = "__NONE__";
+        }
+
+        if (placedVideo && placedVideo.clip) {
+            ctx.placedClips.push(placedVideo.clip);
+        } else if (placedAudio && placedAudio.clip) {
+            ctx.placedClips.push(placedAudio.clip);
+        }
+
+        plan.inserted = true;
+        ctx.insertedCount++;
+    }
+
+    function pruneNestedItemOnTrack(track, nestedItemNodeId, keepClipNodeId) {
+        if (!track || !nestedItemNodeId) return;
+        var count = 0;
+        try { count = track.clips.numItems; } catch (eC) { count = 0; }
+        for (var c = count - 1; c >= 0; c--) {
+            var clip = track.clips[c];
+            if (clipProjectItemId(clip) !== nestedItemNodeId) continue;
+            if (keepClipNodeId && clipNodeId(clip) === keepClipNodeId) continue;
+            try { clip.remove(0, 0); } catch (eRm) {}
+        }
+    }
+
+    function sweepStrayNestedAudio(sequence, expectedAudioNodeByItem) {
+        if (!sequence || !expectedAudioNodeByItem) return;
+        var hasKeys = false;
+        for (var k in expectedAudioNodeByItem) {
+            if (expectedAudioNodeByItem.hasOwnProperty && expectedAudioNodeByItem.hasOwnProperty(k)) {
+                hasKeys = true;
+                break;
+            }
+        }
+        if (!hasKeys) return;
+        var aCount = trackCountOf(sequence.audioTracks);
+        for (var a = 0; a < aCount; a++) {
+            var track = sequence.audioTracks[a];
+            var count = 0;
+            try { count = track.clips.numItems; } catch (eC) { count = 0; }
+            for (var c = count - 1; c >= 0; c--) {
+                var clip = track.clips[c];
+                var itemId = clipProjectItemId(clip);
+                if (!itemId) continue;
+                var keepId = expectedAudioNodeByItem[itemId];
+                if (!keepId) continue;
+                if (keepId !== "__NONE__" && clipNodeId(clip) === keepId) continue;
+                try { clip.remove(0, 0); } catch (eRm) {}
+            }
+        }
     }
 
     function insertNestPlan(ctx, plan) {
@@ -2741,12 +3148,25 @@
 
     function cleanupNest(ctx) {
         try {
+            if (ctx.batchAudioLocked && ctx.sequence) {
+                unlockBatchTracks(ctx.batchAudioLocked);
+                ctx.batchAudioLocked = null;
+            }
+            if (ctx.batchVideoLocked && ctx.sequence) {
+                unlockBatchTracks(ctx.batchVideoLocked);
+                ctx.batchVideoLocked = null;
+            }
             if (ctx.sequence) {
                 activateSequence(ctx.project, ctx.sequence);
                 try { restoreSequenceMarks(ctx.sequence, ctx.savedMarks); } catch (eMarks) {}
                 try { restoreTargeting(ctx.sequence, ctx.savedTargeting); } catch (eTarget) {}
                 try {
-                    if (ctx.success && ctx.resultSelection) {
+                    if (ctx.success && ctx.placedClips && ctx.placedClips.length > 0) {
+                        deselectSequenceClips(ctx.sequence);
+                        for (var pc = 0; pc < ctx.placedClips.length; pc++) {
+                            try { ctx.placedClips[pc].setSelected(true, true); } catch (eSelPc) {}
+                        }
+                    } else if (ctx.success && ctx.resultSelection) {
                         applySelection(ctx.sequence, ctx.resultSelection);
                     } else if (ctx.savedSelection) {
                         applySelection(ctx.sequence, ctx.savedSelection);
@@ -2820,6 +3240,38 @@
         return " Nothing was changed.";
     }
 
+    function lockBatchTracks(tracks) {
+        var saved = [];
+        var count = 0;
+        try { count = tracks.numTracks; } catch (eC) { count = 0; }
+        for (var i = 0; i < count; i++) {
+            var track = tracks[i];
+            var wasLocked = trackIsLocked(track);
+            saved.push({ track: track, locked: wasLocked });
+            if (!wasLocked) {
+                try { track.setLocked(1); } catch (eL) {}
+            }
+        }
+        return saved;
+    }
+
+    function unlockBatchTracks(saved) {
+        if (!saved) return;
+        for (var i = 0; i < saved.length; i++) {
+            if (!saved[i].locked) {
+                try { saved[i].track.setLocked(0); } catch (eU) {}
+            }
+        }
+    }
+
+    function computeHalfFrameSeconds(sequence) {
+        try {
+            var tb = Number(sequence.timebase);
+            if (isFinite(tb) && tb > 0) return (tb * 0.5) / TICKS_PER_SECOND;
+        } catch (eTb) {}
+        return 0;
+    }
+
     function nestClips(combined, unnest) {
         if (unnest) {
             return unnestClips();
@@ -2830,7 +3282,13 @@
             savedMarks: null,
             savedSelection: null,
             savedTargeting: null,
+            currentTargeting: null,
+            halfFrameSec: 0,
+            batchAudioLocked: null,
+            batchVideoLocked: null,
+            expectedAudioNodeByItem: {},
             created: [],
+            placedClips: [],
             insertedCount: 0,
             timelineTouched: false,
             success: false,
@@ -2860,20 +3318,57 @@
             var built = buildNestPlans(sequence, combined);
             ctx.byNodeId = built.byNodeId;
             var plans = built.plans;
+            var trackCache = {};
             var i;
             for (i = 0; i < plans.length; i++) {
-                validateNestPlan(sequence, plans[i], built.entries);
+                validateNestPlan(sequence, plans[i], built.entries, trackCache);
             }
 
             ctx.savedMarks = readSequenceMarks(sequence);
             ctx.savedSelection = selectedNodeIdMap(sequence);
             ctx.savedTargeting = readTargeting(sequence);
+            ctx.halfFrameSec = computeHalfFrameSeconds(sequence);
 
-            for (i = 0; i < plans.length; i++) {
-                createNestPlanSubsequence(ctx, plans[i], i, plans.length);
-            }
-            for (i = 0; i < plans.length; i++) {
-                insertNestPlan(ctx, plans[i]);
+            if (!combined) {
+                var anyAudio = false;
+                var anyVideo = false;
+                for (i = 0; i < plans.length; i++) {
+                    if (plans[i].videoJobs && plans[i].videoJobs.length > 0) anyVideo = true;
+                    for (var e = 0; e < plans[i].expected.length; e++) {
+                        if (plans[i].expected[e].type === "audio") { anyAudio = true; break; }
+                    }
+                }
+                deselectSequenceClips(sequence);
+                for (i = 0; i < plans.length; i++) {
+                    createIndividualNestFast(ctx, plans[i], i, plans.length);
+                }
+                activateSequence(project, sequence);
+                if (!anyAudio) {
+                    ctx.batchAudioLocked = lockBatchTracks(sequence.audioTracks);
+                } else if (!anyVideo) {
+                    ctx.batchVideoLocked = lockBatchTracks(sequence.videoTracks);
+                }
+                for (i = 0; i < plans.length; i++) {
+                    insertIndividualNestFast(ctx, plans[i]);
+                }
+                if (anyAudio || !ctx.batchAudioLocked) {
+                    sweepStrayNestedAudio(sequence, ctx.expectedAudioNodeByItem);
+                }
+                if (ctx.batchAudioLocked) {
+                    unlockBatchTracks(ctx.batchAudioLocked);
+                    ctx.batchAudioLocked = null;
+                }
+                if (ctx.batchVideoLocked) {
+                    unlockBatchTracks(ctx.batchVideoLocked);
+                    ctx.batchVideoLocked = null;
+                }
+            } else {
+                for (i = 0; i < plans.length; i++) {
+                    createNestPlanSubsequence(ctx, plans[i], i, plans.length);
+                }
+                for (i = 0; i < plans.length; i++) {
+                    insertNestPlan(ctx, plans[i]);
+                }
             }
 
             var clipCount = 0;
@@ -5937,35 +6432,67 @@
                     app.broadcastPrefsChanged(targetKey);
                 }
             } catch (eB) {}
+
+            var reopenId = "";
+            var posTicks = -1;
             try {
                 var proj = app.project;
                 var seq = proj ? proj.activeSequence : null;
-                if (seq && seq.sequenceID && typeof proj.openSequence === "function") {
-                    var seqId = String(seq.sequenceID);
-                    var posTicks = NaN;
-                    try { posTicks = ticksOf(seq.getPlayerPosition()); } catch (ePos) { posTicks = NaN; }
-                    var closed = false;
+                if (seq && seq.sequenceID && typeof proj.openSequence === "function" && typeof seq.close === "function") {
+                    var sid = String(seq.sequenceID);
+                    var pt = ticksOf(seq.getPlayerPosition());
                     try {
-                        if (typeof seq.close === "function") {
-                            seq.close();
-                            closed = true;
-                        }
-                    } catch (eCl) { closed = false; }
-                    if (closed) {
-                        try { $.sleep(60); } catch (eSl) {}
-                        try { proj.openSequence(seqId); } catch (eOp) {}
-                        try {
-                            var reopened = proj.activeSequence;
-                            if (reopened && isFinite(posTicks) && posTicks >= 0) {
-                                reopened.setPlayerPosition(String(Math.round(posTicks)));
-                            }
-                        } catch (eRestore) {}
-                    }
+                        seq.close();
+                        reopenId = sid;
+                        if (isFinite(pt) && pt >= 0) posTicks = Math.round(pt);
+                    } catch (eCl) {}
                 }
-            } catch (eReopen) {}
-            return response(true, "OK", msg);
+            } catch (eSeq) {}
+
+            return rvJstr({
+                ok: true,
+                code: "OK",
+                message: msg,
+                reopen: reopenId,
+                at: posTicks
+            });
         } catch (e) {
             return response(false, "UNEXPECTED_ERROR", "Could not toggle Transparency Grid.");
+        }
+    }
+
+    function reopenSequence(seqId, atTicks) {
+        try {
+            var proj = null;
+            try { proj = app.project; } catch (eP) { proj = null; }
+            if (!proj || !seqId) return response(false, "NO_PROJECT", "No sequence to reopen.");
+            if (typeof proj.openSequence !== "function") {
+                return response(false, "UNSUPPORTED", "Premiere cannot reopen sequence via script.");
+            }
+            var opened = false;
+            for (var attempt = 0; attempt < 3; attempt++) {
+                try { opened = !!proj.openSequence(String(seqId)); } catch (eOp) { opened = false; }
+                try {
+                    var cur = proj.activeSequence;
+                    if (cur && String(cur.sequenceID) === String(seqId)) {
+                        opened = true;
+                        break;
+                    }
+                } catch (eCur) {}
+                if (opened) break;
+                try { $.sleep(80); } catch (eSl) {}
+            }
+            if (!opened) return response(false, "REOPEN_FAILED", "Premiere did not reopen the sequence.");
+            var at = Number(atTicks);
+            if (isFinite(at) && at >= 0) {
+                try {
+                    var reopened = proj.activeSequence;
+                    if (reopened) reopened.setPlayerPosition(String(Math.round(at)));
+                } catch (ePos) {}
+            }
+            return response(true, "OK", "Sequence reopened.");
+        } catch (e) {
+            return response(false, "UNEXPECTED_ERROR", "Could not reopen sequence.");
         }
     }
 
@@ -7115,7 +7642,7 @@
     }
 
     var OpenClick = {
-        version: "1.0.56",
+        version: "1.0.57",
         createAdjustmentLayer: createAdjustmentLayer,
         adjustmentLayerOnCuts: adjustmentLayerOnCuts,
         removeAdjustmentLayers: removeAdjustmentLayers,
@@ -7131,6 +7658,7 @@
         freezeFrame: freezeFrame,
         qcCheck: qcCheck,
         toggleTransparencyGrid: toggleTransparencyGrid,
+        reopenSequence: reopenSequence,
         readReverbSource: readReverbSource,
         placeReverbClips: placeReverbClips,
         deleteEmptyTracks: deleteEmptyTracks,

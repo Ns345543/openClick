@@ -236,7 +236,7 @@
     var wrappedScript = [
       "(function(){",
       "try{",
-      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.56'){",
+      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.57'){",
       "$.evalFile(new File(" + scriptString(hostPath()) + "));",
       "}",
       "return " + script + ";",
@@ -403,10 +403,41 @@
   function toggleTransparencyGrid(event) {
     if (pending) return;
     var forceBlack = !!(event && event.altKey);
-    run("OpenClick.toggleTransparencyGrid(" + (forceBlack ? "true" : "false") + ")", 15000, {
-      ok: forceBlack ? "Transparency Grid off (black screen)." : "Toggled Transparency Grid.",
-      error: "Could not toggle Transparency Grid."
-    }, gridButton);
+    setBusy(true, gridButton);
+    setActiveTool(gridButton);
+
+    evalHostJson("OpenClick.toggleTransparencyGrid(" + (forceBlack ? "true" : "false") + ")", 15000, function (res) {
+      if (!res || !res.ok) {
+        finish((res && res.message) || "Could not toggle Transparency Grid.", "error", gridButton);
+        return;
+      }
+      if (!res.reopen) {
+        finish(res.message || "Toggled Transparency Grid.", "ok", gridButton);
+        return;
+      }
+
+      var reopenId = String(res.reopen);
+      var atTicks = (res.at !== undefined && res.at !== null) ? Number(res.at) : -1;
+      var call = "OpenClick.reopenSequence(" + scriptString(reopenId) + ", " + (isFinite(atTicks) ? atTicks : -1) + ")";
+
+      setTimeout(function () {
+        evalHostJson(call, 15000, function (reRes) {
+          if (reRes && reRes.ok) {
+            finish(res.message || "Toggled Transparency Grid.", "ok", gridButton);
+            return;
+          }
+          setTimeout(function () {
+            evalHostJson(call, 15000, function (reRes2) {
+              if (reRes2 && reRes2.ok) {
+                finish(res.message || "Toggled Transparency Grid.", "ok", gridButton);
+              } else {
+                finish((reRes2 && reRes2.message) || "Toggled preference, could not reopen sequence.", "error", gridButton);
+              }
+            });
+          }, 180);
+        });
+      }, 140);
+    });
   }
 
   function nestClips(event) {
@@ -501,7 +532,7 @@
     var wrappedScript = [
       "(function(){",
       "try{",
-      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.56'){",
+      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.57'){",
       "$.evalFile(new File(" + scriptString(hostPath()) + "));",
       "}",
       "return " + script + ";",
@@ -553,13 +584,61 @@
           "$ErrorActionPreference = 'Stop'",
           "Add-Type -AssemblyName System.Windows.Forms",
           "Add-Type -AssemblyName System.Drawing",
+          "$helperSrc = @'",
+          "using System;",
+          "using System.Drawing;",
+          "using System.Drawing.Imaging;",
+          "using System.Runtime.InteropServices;",
+          "public static class OcClipDib {",
+          "  public static bool SaveDibV5(byte[] dib, string outFile) {",
+          "    if (dib == null || dib.Length < 44) return false;",
+          "    int biSize = BitConverter.ToInt32(dib, 0);",
+          "    int w = BitConverter.ToInt32(dib, 4);",
+          "    int hRaw = BitConverter.ToInt32(dib, 8);",
+          "    int bpp = BitConverter.ToUInt16(dib, 14);",
+          "    int comp = BitConverter.ToInt32(dib, 16);",
+          "    if (w <= 0 || hRaw == 0 || bpp != 32 || biSize < 40) return false;",
+          "    int h = Math.Abs(hRaw);",
+          "    bool topDown = hRaw < 0;",
+          "    int maskBytes = (biSize == 40 && comp == 3) ? 12 : 0;",
+          "    int offset = biSize + maskBytes;",
+          "    int stride = w * 4;",
+          "    if (dib.Length < offset + stride * h) return false;",
+          "    bool hasAlpha = false;",
+          "    for (int i = offset + 3; i < offset + stride * h; i += 4) {",
+          "      if (dib[i] != 0) { hasAlpha = true; break; }",
+          "    }",
+          "    if (!hasAlpha) return false;",
+          "    using (Bitmap bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb)) {",
+          "      Rectangle rect = new Rectangle(0, 0, w, h);",
+          "      BitmapData data = bmp.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);",
+          "      try {",
+          "        for (int y = 0; y < h; y++) {",
+          "          int srcY = topDown ? y : (h - 1 - y);",
+          "          IntPtr dst = (IntPtr)(data.Scan0.ToInt64() + (long)y * data.Stride);",
+          "          Marshal.Copy(dib, offset + srcY * stride, dst, stride);",
+          "        }",
+          "      } finally {",
+          "        bmp.UnlockBits(data);",
+          "      }",
+          "      bmp.Save(outFile, ImageFormat.Png);",
+          "      return true;",
+          "    }",
+          "  }",
+          "}",
+          "'@",
           "$dest = '" + outPath.replace(/'/g, "''") + "'",
-          "if ([System.Windows.Forms.Clipboard]::ContainsImage()) {",
-          "  $img = [System.Windows.Forms.Clipboard]::GetImage()",
-          "  if ($img -ne $null) {",
-          "    $img.Save($dest, [System.Drawing.Imaging.ImageFormat]::Png)",
-          "    Write-Output ('OK:' + $dest)",
-          "    exit 0",
+          "foreach ($fmt in @('PNG', 'image/png')) {",
+          "  if ([System.Windows.Forms.Clipboard]::ContainsData($fmt)) {",
+          "    $raw = [System.Windows.Forms.Clipboard]::GetData($fmt)",
+          "    if ($raw -is [System.IO.MemoryStream]) {",
+          "      $bytes = $raw.ToArray()",
+          "      if ($bytes.Length -gt 8 -and $bytes[0] -eq 137 -and $bytes[1] -eq 80) {",
+          "        [System.IO.File]::WriteAllBytes($dest, $bytes)",
+          "        Write-Output ('OK:' + $dest)",
+          "        exit 0",
+          "      }",
+          "    }",
           "  }",
           "}",
           "if ([System.Windows.Forms.Clipboard]::ContainsFileDropList()) {",
@@ -572,6 +651,24 @@
           "      Write-Output ('OK:' + $copyDest)",
           "      exit 0",
           "    }",
+          "  }",
+          "}",
+          "if ([System.Windows.Forms.Clipboard]::ContainsData('Format17')) {",
+          "  $dibObj = [System.Windows.Forms.Clipboard]::GetData('Format17')",
+          "  if ($dibObj -is [System.IO.MemoryStream]) {",
+          "    Add-Type -TypeDefinition $helperSrc -ReferencedAssemblies System.Drawing",
+          "    if ([OcClipDib]::SaveDibV5($dibObj.ToArray(), $dest)) {",
+          "      Write-Output ('OK:' + $dest)",
+          "      exit 0",
+          "    }",
+          "  }",
+          "}",
+          "if ([System.Windows.Forms.Clipboard]::ContainsImage()) {",
+          "  $img = [System.Windows.Forms.Clipboard]::GetImage()",
+          "  if ($img -ne $null) {",
+          "    $img.Save($dest, [System.Drawing.Imaging.ImageFormat]::Png)",
+          "    Write-Output ('OK:' + $dest)",
+          "    exit 0",
           "  }",
           "}",
           "Write-Output 'NO_IMAGE'"
@@ -812,6 +909,14 @@
     }
     if (settingsButton) {
       toolbar.appendChild(settingsButton);
+      var hasUpdateBadge = !!(currentSettings.availableUpdate &&
+        window.OpenClickConfig &&
+        typeof window.OpenClickConfig.compareVersions === "function" &&
+        window.OpenClickConfig.compareVersions(currentSettings.availableUpdate, window.OpenClickConfig.CURRENT_VERSION) > 0);
+      settingsButton.classList.toggle("has-update", hasUpdateBadge);
+      settingsButton.setAttribute("data-tip", hasUpdateBadge
+        ? ("Settings (Update v" + currentSettings.availableUpdate + " available)")
+        : "Settings (Buttons, Shortcuts, Options)");
     }
     layoutToolbar();
   }
@@ -1127,12 +1232,29 @@
     if (cfg.checkUpdates === false) return;
     window.__openClickUpdateChecked = true;
     window.OpenClickConfig.checkLatestRelease(function (err, res) {
-      if (err || !res || !res.hasUpdate) return;
+      if (err || !res) return;
       var latestCfg = window.OpenClickConfig.loadSettings();
-      if (latestCfg.lastNotifiedRelease === res.latest) return;
-      latestCfg.lastNotifiedRelease = res.latest;
-      window.OpenClickConfig.saveSettings(latestCfg);
-      showNotice("New update v" + res.latest + " available \u2014 open Settings to download", "ok");
+      var nextAvailable = res.hasUpdate ? res.latest : "";
+      var changedBadge = latestCfg.availableUpdate !== nextAvailable;
+      latestCfg.availableUpdate = nextAvailable;
+      if (!res.hasUpdate) {
+        if (changedBadge) {
+          window.OpenClickConfig.saveSettings(latestCfg);
+          applySettings(true);
+        }
+        return;
+      }
+      var shouldToast = latestCfg.lastNotifiedRelease !== res.latest;
+      if (shouldToast) {
+        latestCfg.lastNotifiedRelease = res.latest;
+      }
+      if (changedBadge || shouldToast) {
+        window.OpenClickConfig.saveSettings(latestCfg);
+        applySettings(true);
+      }
+      if (shouldToast) {
+        showNotice("New update v" + res.latest + " available \u2014 open Settings to download", "ok");
+      }
     });
   }, 2500);
 })();

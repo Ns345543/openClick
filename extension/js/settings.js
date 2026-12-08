@@ -443,12 +443,18 @@
           return;
         }
         if (res.hasUpdate) {
+          state.availableUpdate = res.latest;
+          commit(false);
           pendingDownloadUrl = res.url || Cfg.RELEASES_PAGE;
           updateStatusEl.textContent = "Update available: v" + res.latest;
           updateStatusEl.style.color = "#4ade80";
           checkNowBtn.textContent = "Download v" + res.latest;
           checkNowBtn.classList.add("primary");
         } else {
+          if (state.availableUpdate) {
+            state.availableUpdate = "";
+            commit(false);
+          }
           updateStatusEl.textContent = "Up to date (v" + res.current + ")";
           updateStatusEl.style.color = "";
         }

@@ -176,7 +176,7 @@
   ];
 
   var STORAGE_KEY = "openClick.settings.v2";
-  var CURRENT_VERSION = "1.0.11";
+  var CURRENT_VERSION = "1.0.12";
   var RELEASES_API = "https://api.github.com/repos/Ns345543/openClick/releases/latest";
   var RELEASES_PAGE = "https://github.com/Ns345543/openClick/releases/latest";
 
@@ -344,6 +344,7 @@
       stepDelay: 1,
       checkUpdates: true,
       lastNotifiedRelease: "",
+      availableUpdate: "",
       shortcuts: {}
     };
   }
@@ -420,6 +421,7 @@
         stepDelay: clampTenthStep(parsed.stepDelay, 0.1, 30, 1),
         checkUpdates: parsed.checkUpdates !== false,
         lastNotifiedRelease: typeof parsed.lastNotifiedRelease === "string" ? parsed.lastNotifiedRelease : "",
+        availableUpdate: typeof parsed.availableUpdate === "string" ? parsed.availableUpdate : "",
         shortcuts: parsed.shortcuts && typeof parsed.shortcuts === "object" ? parsed.shortcuts : {}
       };
     } catch (e) {
@@ -457,6 +459,7 @@
     loadSettings: loadSettings,
     saveSettings: saveSettings,
     checkLatestRelease: checkLatestRelease,
+    compareVersions: compareVersions,
     openExternalUrl: openExternalUrl
   };
 })(typeof window !== "undefined" ? window : globalThis);

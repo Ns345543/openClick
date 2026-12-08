@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/Ns345543/openClick/releases/latest">
-    <img src="https://img.shields.io/badge/version-1.0.11-2f81f7?style=flat-square" alt="Version 1.0.11">
+    <img src="https://img.shields.io/badge/version-1.0.12-2f81f7?style=flat-square" alt="Version 1.0.12">
   </a>
   <img src="https://img.shields.io/badge/Premiere%20Pro-2022%2B-9999ff?style=flat-square" alt="Premiere Pro 2022 or newer">
   <img src="https://img.shields.io/badge/CEP-9%2B-232323?style=flat-square" alt="CEP 9 or newer">
