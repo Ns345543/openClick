@@ -654,3 +654,42 @@ button {
 .pill.primary:hover {
   background: var(--accent-hover);
 }
+
+.keys-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.keys-search {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.keys-search::placeholder {
+  color: var(--faint);
+}
+
+.keys-search:focus {
+  border-color: var(--accent);
+}
+
+.keys-filter button {
+  padding: 3px 9px;
+  font-size: 11px;
+}
+
+.row.disabled {
+  opacity: 0.42;
+  pointer-events: none;
+}

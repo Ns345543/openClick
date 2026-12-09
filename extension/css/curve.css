@@ -1529,3 +1529,192 @@ input, textarea {
   border: 1px solid rgba(255, 255, 255, 0.8);
   will-change: transform;
 }
+
+/* ─── Flex curve model strip & parameters ──────────────────── */
+.fx-model-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 5px 5px;
+  background: #111111;
+  border-bottom: 1px solid #080808;
+  flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.fx-model-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.fx-model-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 4px;
+  background: #191919;
+  color: #8b8b8b;
+  font-family: var(--font);
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.fx-model-btn svg {
+  width: 14px;
+  height: 10px;
+  flex: none;
+}
+
+.fx-model-btn:hover {
+  background: #232323;
+  color: #e4e4e4;
+}
+
+.fx-model-btn.is-active {
+  background: var(--accent-dim, rgba(74, 158, 255, 0.22));
+  color: var(--oc-name-color, #ffffff);
+  border-color: var(--accent, #4a9eff);
+}
+
+.fx-params-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px 8px;
+  background: #1a1a1a;
+  border-top: 1px solid #0b0b0b;
+  flex-shrink: 0;
+}
+
+.fx-param-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 22px;
+}
+
+.fx-param-label {
+  flex: 0 0 64px;
+  font-size: 11px;
+  color: #9a9a9a;
+  white-space: nowrap;
+}
+
+.fx-param-slider {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 4px;
+  appearance: none;
+  -webkit-appearance: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  outline: none;
+  cursor: pointer;
+}
+
+.fx-param-slider::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #e4e4e4;
+  border: 1.5px solid #151515;
+  cursor: pointer;
+}
+
+.fx-param-slider::-webkit-slider-thumb:hover {
+  background: #ffffff;
+}
+
+.fx-param-val {
+  flex: 0 0 38px;
+  text-align: right;
+  font-size: 11.5px;
+  color: #d4d4d4;
+  font-variant-numeric: tabular-nums;
+  cursor: text;
+}
+
+.fx-param-val:hover {
+  color: #ffffff;
+}
+
+.fx-param-edit {
+  flex: 0 0 38px;
+  width: 38px;
+  height: 19px;
+  padding: 0 3px;
+  border: 1px solid var(--accent, #4a9eff);
+  border-radius: 3px;
+  background: #111111;
+  color: #ffffff;
+  font-size: 11px;
+  text-align: right;
+  outline: none;
+}
+
+.fx-seg {
+  display: inline-flex;
+  flex: 1 1 auto;
+  background: #121212;
+  border: 1px solid #2e2e2e;
+  border-radius: 5px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.fx-seg button {
+  flex: 1 1 0;
+  height: 20px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: #8c8c8c;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.fx-seg button:hover {
+  color: #ffffff;
+}
+
+.fx-seg button.is-active {
+  background: #333333;
+  color: #ffffff;
+}
+
+.fx-hint-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: #8c8c8c;
+}
+
+.fx-hint-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #d4d4d4;
+  font-size: 10.5px;
+  padding: 2px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.fx-hint-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}

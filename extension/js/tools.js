@@ -164,6 +164,21 @@
     }
   ];
 
+  var DEFAULT_SEARCH_SHORTCUT = "Ctrl+Space";
+
+  var SEARCH_ACTIONS = [
+    {
+      id: "open-search",
+      name: "openSearch (Show / Toggle Search Bar)",
+      defaultShortcut: DEFAULT_SEARCH_SHORTCUT
+    },
+    {
+      id: "open-search:toggle-fx",
+      name: "Toggle Effects & Presets in Search",
+      defaultShortcut: ""
+    }
+  ];
+
   var COLORS = [
     { name: "Mango", hex: "#e8a33d" },
     { name: "Rose", hex: "#e0607e" },
@@ -176,7 +191,7 @@
   ];
 
   var STORAGE_KEY = "openClick.settings.v2";
-  var CURRENT_VERSION = "1.0.13";
+  var CURRENT_VERSION = "1.0.14";
   var RELEASES_API = "https://api.github.com/repos/Ns345543/openClick/releases/latest";
   var RELEASES_PAGE = "https://github.com/Ns345543/openClick/releases/latest";
 
@@ -342,10 +357,12 @@
       reverbSeconds: 3,
       reverbMute: true,
       stepDelay: 1,
+      searchEnabled: true,
+      searchEffectsEnabled: true,
       checkUpdates: true,
       lastNotifiedRelease: "",
       availableUpdate: "",
-      shortcuts: {},
+      shortcuts: { "open-search": DEFAULT_SEARCH_SHORTCUT },
       clickBindings: {}
     };
   }
@@ -369,11 +386,12 @@
     var key = String(e.key || "");
     if (!key || key === "Control" || key === "Shift" || key === "Alt" || key === "Meta") return "";
     var alpha = extractAlphaNumKey(e);
+    var isSpace = (e.code === "Space" || key === " ");
     var parts = [];
     if (e.ctrlKey || e.metaKey) parts.push("Ctrl");
     if (e.altKey) parts.push("Alt");
     if (e.shiftKey) parts.push("Shift");
-    parts.push(alpha || (key.length === 1 ? key.toUpperCase() : key));
+    parts.push(isSpace ? "Space" : (alpha || (key.length === 1 ? key.toUpperCase() : key)));
     return parts.join("+");
   }
 
@@ -511,10 +529,18 @@
         reverbSeconds: clampTenthStep(parsed.reverbSeconds, 0, 10, 3),
         reverbMute: parsed.reverbMute !== undefined ? !!parsed.reverbMute : true,
         stepDelay: clampTenthStep(parsed.stepDelay, 0.1, 30, 1),
+        searchEnabled: parsed.searchEnabled !== false,
+        searchEffectsEnabled: parsed.searchEffectsEnabled !== false,
         checkUpdates: parsed.checkUpdates !== false,
         lastNotifiedRelease: typeof parsed.lastNotifiedRelease === "string" ? parsed.lastNotifiedRelease : "",
         availableUpdate: typeof parsed.availableUpdate === "string" ? parsed.availableUpdate : "",
-        shortcuts: parsed.shortcuts && typeof parsed.shortcuts === "object" ? parsed.shortcuts : {},
+        shortcuts: (function () {
+          var sc = parsed.shortcuts && typeof parsed.shortcuts === "object" ? Object.assign({}, parsed.shortcuts) : {};
+          if (!Object.prototype.hasOwnProperty.call(sc, "open-search")) {
+            sc["open-search"] = DEFAULT_SEARCH_SHORTCUT;
+          }
+          return sc;
+        })(),
         clickBindings: parsed.clickBindings && typeof parsed.clickBindings === "object" ? parsed.clickBindings : {}
       };
     } catch (e) {
@@ -543,6 +569,8 @@
 
   root.OpenClickConfig = {
     TOOLS: TOOLS,
+    SEARCH_ACTIONS: SEARCH_ACTIONS,
+    DEFAULT_SEARCH_SHORTCUT: DEFAULT_SEARCH_SHORTCUT,
     COLORS: COLORS,
     STORAGE_KEY: STORAGE_KEY,
     CURRENT_VERSION: CURRENT_VERSION,

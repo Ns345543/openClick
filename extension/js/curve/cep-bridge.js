@@ -25,6 +25,20 @@
     e.preventDefault();
   }, true);
 
+  // Prevent Chromium from navigating when files or URLs are dropped/pasted onto the panel.
+  function _blockExternalDrop(e) {
+    e.preventDefault();
+    if (e.dataTransfer && e.type !== 'drop') e.dataTransfer.dropEffect = 'none';
+  }
+  window.addEventListener('dragenter', _blockExternalDrop, true);
+  window.addEventListener('dragover', _blockExternalDrop, true);
+  window.addEventListener('drop', _blockExternalDrop, true);
+  window.addEventListener('paste', function(e) {
+    var t = e.target, tag = t && t.tagName ? String(t.tagName).toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || (t && t.isContentEditable)) return;
+    e.preventDefault();
+  }, true);
+
   // ─── Poll state ────────────────────────────────────────────────────────
   var POLL_MS        = 300; // slightly slower than UXP (200ms) due to evalScript overhead
   var pollTimer      = null;
@@ -187,11 +201,12 @@
 
       OpenCurve.setState({ isBaking: true, status: 'baking' });
 
-      var mode = _getCurveMode();
+      var isSteps = !!(state.curve && state.curve.fx && state.curve.fx.model === 'steps');
+      var mode = isSteps ? 'bake' : _getCurveMode();
       var args = JSON.stringify({
         params: contexts,
         curve: state.curve,
-        step: OpenCurve.bakeDensity || 1, // keyframe spacing from Settings
+        step: isSteps ? 1 : (OpenCurve.bakeDensity || 1), // steps always bake frame-by-frame
         mode: mode,
       });
 
@@ -291,8 +306,9 @@
     // the same keyframe pairs, at the current mode & Keyframe Spacing.
     onReplaceParam: function(ids, curve, name, done) {
       OpenCurve.setState({ isBaking: true, status: 'baking' });
-      var mode = _getCurveMode();
-      var args = JSON.stringify({ ids: ids, curve: curve, step: OpenCurve.bakeDensity || 1, mode: mode });
+      var isSteps = !!(curve && curve.fx && curve.fx.model === 'steps');
+      var mode = isSteps ? 'bake' : _getCurveMode();
+      var args = JSON.stringify({ ids: ids, curve: curve, step: isSteps ? 1 : (OpenCurve.bakeDensity || 1), mode: mode });
       var escaped = args.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
       cs.evalScript("replaceBake('" + escaped + "')", function(result) {
         if (done) done();

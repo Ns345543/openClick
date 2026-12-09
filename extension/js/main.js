@@ -236,7 +236,7 @@
     var wrappedScript = [
       "(function(){",
       "try{",
-      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.57'){",
+      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.58'){",
       "$.evalFile(new File(" + scriptString(hostPath()) + "));",
       "}",
       "return " + script + ";",
@@ -532,7 +532,7 @@
     var wrappedScript = [
       "(function(){",
       "try{",
-      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.57'){",
+      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.58'){",
       "$.evalFile(new File(" + scriptString(hostPath()) + "));",
       "}",
       "return " + script + ";",
@@ -920,7 +920,343 @@
         : "Settings (Buttons, Shortcuts, Options)");
     }
     layoutToolbar();
+    syncOpenSearchProcess();
   }
+
+  var SEARCH_FX_CACHE_KEY = "openClick.search.fxCache.v1";
+  var searchChild = null;
+  var searchStdinOpen = false;
+  var lastCatalogWritten = false;
+  var cachedFxData = null;
+  var cachedPresetsList = null;
+  var searchFxQueryScheduled = false;
+
+  function searchCatalogPath() {
+    try {
+      var path = window.require("path");
+      var os = window.require("os");
+      var base = process.env.APPDATA || process.env.HOME || os.tmpdir();
+      return path.join(base, "openClick", "search-catalog.json");
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function buildSearchCatalogItems() {
+    var out = [];
+    var cfg = window.OpenClickConfig;
+    var sc = (currentSettings && currentSettings.shortcuts) || {};
+    if (cfg && Array.isArray(cfg.TOOLS)) {
+      for (var i = 0; i < cfg.TOOLS.length; i++) {
+        var tool = cfg.TOOLS[i];
+        var modes = tool.modes || [];
+        for (var m = 0; m < modes.length; m++) {
+          var mode = modes[m];
+          var label = (m === 0 && modes.length === 1) ? tool.name : (tool.name + " \u2014 " + mode.name);
+          if (m === 0 && mode.name === tool.name) label = tool.name;
+          out.push({
+            id: "tool:" + mode.id,
+            category: "tool",
+            kind: "tool",
+            badge: "TOOL",
+            name: label,
+            sub: tool.about || "",
+            shortcut: sc[mode.id] || "",
+            modeId: mode.id
+          });
+        }
+      }
+    }
+    out.push({
+      id: "tool:open-settings",
+      category: "tool",
+      kind: "tool",
+      badge: "TOOL",
+      name: "openClick Settings",
+      sub: "Configure buttons, shortcuts & openSearch",
+      shortcut: "",
+      modeId: "open-settings"
+    });
+
+    if (Array.isArray(cachedPresetsList)) {
+      for (var pi = 0; pi < cachedPresetsList.length; pi++) {
+        var pr = cachedPresetsList[pi];
+        out.push({
+          id: pr.id,
+          category: "preset",
+          kind: "preset",
+          badge: "PRESET",
+          name: pr.name,
+          sub: pr.folder || "Premiere Preset",
+          shortcut: "",
+          filePath: pr.filePath || "",
+          dataRef: pr.dataRef || "",
+          byteHint: pr.byteHint || 0
+        });
+      }
+    }
+
+    if (cachedFxData && typeof cachedFxData === "object") {
+      function pushFx(list, cat, kind, badge, label) {
+        if (!Array.isArray(list)) return;
+        for (var j = 0; j < list.length; j++) {
+          var nm = String(list[j] || "").trim();
+          if (!nm) continue;
+          out.push({
+            id: kind + ":" + nm,
+            category: cat,
+            kind: kind,
+            badge: badge,
+            name: nm,
+            sub: label,
+            shortcut: "",
+            fxName: nm
+          });
+        }
+      }
+      pushFx(cachedFxData.videoEffects, "effect", "videoEffect", "VFX", "Video Effects");
+      pushFx(cachedFxData.audioEffects, "effect", "audioEffect", "AFX", "Audio Effects");
+      pushFx(cachedFxData.videoTransitions, "transition", "videoTransition", "V-TR", "Video Transitions");
+      pushFx(cachedFxData.audioTransitions, "transition", "audioTransition", "A-TR", "Audio Transitions");
+    }
+    return out;
+  }
+
+  function writeSearchCatalogAndReload() {
+    try {
+      var cp = searchCatalogPath();
+      if (!cp) return;
+      var fs = window.require("fs");
+      var path = window.require("path");
+      var dir = path.dirname(cp);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      var tmp = cp + ".tmp";
+      fs.writeFileSync(tmp, JSON.stringify(buildSearchCatalogItems()), "utf8");
+      try { fs.renameSync(tmp, cp); } catch (eRen) { fs.writeFileSync(cp, fs.readFileSync(tmp, "utf8"), "utf8"); }
+      lastCatalogWritten = true;
+      sendSearchCmd("RELOAD");
+    } catch (eW) {}
+  }
+
+  function sendSearchCmd(cmd) {
+    if (!searchChild || !searchStdinOpen || !searchChild.stdin) return false;
+    try {
+      searchChild.stdin.write(cmd + "\n");
+      return true;
+    } catch (eCmd) {
+      return false;
+    }
+  }
+
+  function refreshSearchCatalog(forceRescan) {
+    if (!cachedFxData && !forceRescan) {
+      try {
+        var rawCache = localStorage.getItem(SEARCH_FX_CACHE_KEY);
+        if (rawCache) {
+          var parsedC = JSON.parse(rawCache);
+          if (parsedC && parsedC.data) cachedFxData = parsedC.data;
+        }
+      } catch (eC) {}
+    }
+
+    if (window.OpenClickPrfpset && typeof window.OpenClickPrfpset.loadAllPresets === "function") {
+      if (forceRescan) {
+        try {
+          var fs = window.require("fs");
+          var path = window.require("path");
+          var base = process.env.APPDATA || process.env.HOME || "";
+          var cacheP = base ? path.join(base, "openClick", "prfpset-index-v1.json") : "";
+          if (cacheP && fs.existsSync(cacheP)) fs.unlinkSync(cacheP);
+        } catch (eUnlink) {}
+      }
+      window.OpenClickPrfpset.loadAllPresets(function (errP, list) {
+        if (!errP && Array.isArray(list)) {
+          cachedPresetsList = list;
+          writeSearchCatalogAndReload();
+        }
+      });
+    }
+
+    evalHostJson("OpenClick.listPremiereFx()", 15000, function (res) {
+      if (res && res.ok && res.data) {
+        cachedFxData = res.data;
+        try {
+          localStorage.setItem(SEARCH_FX_CACHE_KEY, JSON.stringify({ ts: Date.now(), data: res.data }));
+        } catch (eLs) {}
+        writeSearchCatalogAndReload();
+      }
+    });
+  }
+
+  function handleSearchRun(payload) {
+    if (!payload) return;
+    if (payload.category === "tool") {
+      if (payload.modeId === "open-settings") openSettingsWindow();
+      else if (payload.modeId) runShortcutMode(payload.modeId);
+      return;
+    }
+    if (payload.kind === "preset") {
+      var prf = window.OpenClickPrfpset;
+      var recipe = prf && typeof prf.extractPresetRecipe === "function" ? prf.extractPresetRecipe(payload) : null;
+      if (!recipe || !recipe.components || !recipe.components.length) {
+        showNotice("Could not read preset data from .prfpset.", "error");
+        return;
+      }
+      evalHostJson("OpenClick.applyPremierePreset(" + JSON.stringify(recipe) + ")", 20000, function (res) {
+        if (res && res.ok) showNotice(res.message || ("Applied preset \"" + payload.name + "\"."), "ok");
+        else showNotice((res && res.message) || "Select a clip on timeline first.", "error");
+      });
+      return;
+    }
+    if (payload.fxName) {
+      evalHostJson(
+        "OpenClick.applyPremiereFx(" + scriptString(payload.kind) + ", " + scriptString(payload.fxName) + ")",
+        15000,
+        function (res) {
+          if (res && res.ok) showNotice(res.message || ("Applied \"" + payload.name + "\"."), "ok");
+          else showNotice((res && res.message) || "Select a clip on timeline first.", "error");
+        }
+      );
+    }
+  }
+
+  function killOpenSearchProcess() {
+    sendSearchCmd("QUIT");
+    searchStdinOpen = false;
+    if (searchChild) {
+      var old = searchChild;
+      searchChild = null;
+      setTimeout(function () {
+        try { old.kill(); } catch (eK) {}
+      }, 60);
+    }
+  }
+
+  function toggleSearchWindow() {
+    if (currentSettings && currentSettings.searchEnabled === false) return;
+    if (!sendSearchCmd("TOGGLE")) {
+      syncOpenSearchProcess();
+      setTimeout(function () { sendSearchCmd("TOGGLE"); }, 180);
+    }
+  }
+
+  function syncOpenSearchProcess() {
+    var enabled = !currentSettings || currentSettings.searchEnabled !== false;
+    if (!enabled) {
+      killOpenSearchProcess();
+      return;
+    }
+    var combo = (currentSettings && currentSettings.shortcuts && currentSettings.shortcuts["open-search"])
+      ? String(currentSettings.shortcuts["open-search"]) : "";
+    var fxOn = !currentSettings || currentSettings.searchEffectsEnabled !== false;
+
+    if (searchChild && searchStdinOpen) {
+      sendSearchCmd("SET_ENABLED:" + (combo ? "1" : "0"));
+      sendSearchCmd("SET_COMBO:" + combo);
+      sendSearchCmd("SET_FX:" + (fxOn ? "1" : "0"));
+      writeSearchCatalogAndReload();
+      return;
+    }
+
+    try {
+      var path = window.require("path");
+      var fs = window.require("fs");
+      var cp = window.require("child_process");
+      var exe = path.join(extensionRoot().replace(/\//g, "\\"), "helper", "openclick-search.exe");
+      if (!fs.existsSync(exe)) return;
+      if (!cachedFxData) {
+        try {
+          var rawFxC = localStorage.getItem(SEARCH_FX_CACHE_KEY);
+          if (rawFxC) {
+            var parsedFxC = JSON.parse(rawFxC);
+            if (parsedFxC && parsedFxC.data) cachedFxData = parsedFxC.data;
+          }
+        } catch (eFxC) {}
+      }
+      if (!lastCatalogWritten) writeSearchCatalogAndReload();
+      if (!cachedPresetsList && window.OpenClickPrfpset && typeof window.OpenClickPrfpset.loadAllPresets === "function") {
+        window.OpenClickPrfpset.loadAllPresets(function (errPrf, prfList) {
+          if (!errPrf && Array.isArray(prfList)) {
+            cachedPresetsList = prfList;
+            writeSearchCatalogAndReload();
+          }
+        });
+      }
+
+      var pidArg = (typeof process !== "undefined" && process && process.pid) ? String(process.pid) : "0";
+      var cpPath = searchCatalogPath();
+      var child = cp.spawn(exe, [
+        "--pid", pidArg,
+        "--combo", combo,
+        "--catalog", cpPath,
+        "--fx", fxOn ? "1" : "0"
+      ], {
+        stdio: ["pipe", "pipe", "ignore"],
+        windowsHide: false
+      });
+      searchChild = child;
+      searchStdinOpen = true;
+      var buf = "";
+      child.stdout.on("data", function (chunk) {
+        buf += String(chunk || "");
+        var lines = buf.split(/\r?\n/);
+        buf = lines.pop() || "";
+        for (var i = 0; i < lines.length; i++) {
+          var line = lines[i];
+          if (line.indexOf("RUN:") === 0) {
+            try {
+              var payload = JSON.parse(line.slice(4));
+              setTimeout((function (p) { return function () { handleSearchRun(p); }; })(payload), 0);
+            } catch (eJ) {}
+          } else if (line.indexOf("FX:") === 0) {
+            var nextFx = line.slice(3).trim() !== "0";
+            if (window.OpenClickConfig && currentSettings) {
+              currentSettings.searchEffectsEnabled = nextFx;
+              window.OpenClickConfig.saveSettings(currentSettings);
+              try {
+                if (window.__adobe_cep__ && typeof window.__adobe_cep__.dispatchEvent === "function") {
+                  window.__adobe_cep__.dispatchEvent({
+                    type: "com.openclick2.settings.changed",
+                    scope: "APPLICATION",
+                    appId: "PPRO",
+                    extensionId: "com.openclick2.panel",
+                    data: String(Date.now())
+                  });
+                }
+              } catch (eDisp) {}
+            }
+          } else if (line === "CHECK_OPEN") {
+            evalHostJson("OpenClick.hasTimelineSelection()", 1200, function (res) {
+              if (res && res.ok && res.hasSelection) {
+                sendSearchCmd("SHOW");
+              }
+            });
+          } else if (line === "REFRESH") {
+            setTimeout(function () { refreshSearchCatalog(true); }, 0);
+          }
+        }
+      });
+      child.on("exit", function () {
+        if (searchChild === child) {
+          searchChild = null;
+          searchStdinOpen = false;
+          // Auto-respawn if openSearch is still enabled so Ctrl+Space never stops working
+          setTimeout(function () {
+            if (currentSettings && currentSettings.searchEnabled !== false && !searchChild) {
+              syncOpenSearchProcess();
+            }
+          }, 800);
+        }
+      });
+
+      if (!searchFxQueryScheduled) {
+        searchFxQueryScheduled = true;
+        setTimeout(function () { refreshSearchCatalog(false); }, 1000);
+      }
+    } catch (eSpawn) {}
+  }
+
+  window.addEventListener("beforeunload", killOpenSearchProcess);
 
   var curvePopup = null;
   var curveToggleBusy = false;
@@ -1149,6 +1485,26 @@
     else if (modeId === "step-delay") stepDelay({ altKey: false });
     else if (modeId === "step-delay:forward") stepDelay({ altKey: true });
     else if (modeId === "open-curve") openCurveWindow();
+    else if (modeId === "open-search") toggleSearchWindow();
+    else if (modeId === "open-search:toggle-fx") {
+      if (window.OpenClickConfig && currentSettings) {
+        currentSettings.searchEffectsEnabled = currentSettings.searchEffectsEnabled === false;
+        window.OpenClickConfig.saveSettings(currentSettings);
+        applySettings(true);
+        try {
+          if (window.__adobe_cep__ && typeof window.__adobe_cep__.dispatchEvent === "function") {
+            window.__adobe_cep__.dispatchEvent({
+              type: "com.openclick2.settings.changed",
+              scope: "APPLICATION",
+              appId: "PPRO",
+              extensionId: "com.openclick2.panel",
+              data: String(Date.now())
+            });
+          }
+        } catch (eD) {}
+        showNotice(currentSettings.searchEffectsEnabled ? "openSearch: Effects & Presets ON" : "openSearch: Effects & Presets OFF", "ok");
+      }
+    }
   }
 
   function dispatchToolClick(toolId, event) {
@@ -1364,6 +1720,32 @@
       });
     })(buttons[di]);
   }
+
+  function isEditableTarget(t) {
+    var tag = t && t.tagName ? String(t.tagName).toUpperCase() : "";
+    return tag === "INPUT" || tag === "TEXTAREA" || !!(t && t.isContentEditable);
+  }
+  window.addEventListener("contextmenu", function (ev) {
+    if (isEditableTarget(ev.target)) return;
+    ev.preventDefault();
+  }, true);
+  window.addEventListener("dragenter", function (ev) {
+    if (draggedId) return;
+    ev.preventDefault();
+    if (ev.dataTransfer) ev.dataTransfer.dropEffect = "none";
+  }, false);
+  window.addEventListener("dragover", function (ev) {
+    if (draggedId) return;
+    ev.preventDefault();
+    if (ev.dataTransfer) ev.dataTransfer.dropEffect = "none";
+  }, false);
+  window.addEventListener("drop", function (ev) {
+    ev.preventDefault();
+  }, false);
+  window.addEventListener("paste", function (ev) {
+    if (isEditableTarget(ev.target)) return;
+    ev.preventDefault();
+  }, true);
 
   window.addEventListener("storage", function () { applySettings(true); });
   window.addEventListener("focus", function () { applySettings(false); });

@@ -51,6 +51,13 @@ function _animateToCurve(target, onUpdate) {
   // Multi-point curves tween too: _matchCurves pads both sides with shape-neutral
   // splits until they share the same anchors, so every coordinate can be lerped.
   var real = getState().curve;
+  if (_fxIsActive(real) || _fxIsActive(target)) {
+    setState({ curve: _cloneCurve(target) });
+    _autoZoomFor(target);
+    if (!_graphVisible) { _graphDirty = true; return; }
+    onUpdate(getState().curve);
+    return;
+  }
   var pair = _matchCurves(real, target);
   var from = pair[0], to = pair[1];
   // A split shortens the handles beside it, so the padded curves' handles are
@@ -118,8 +125,179 @@ function _tForX(x, p1x, p2x) {
 }
 // segs is optional: a loop that samples the same curve many times computes
 // _segsOf once and passes it in, instead of rebuilding it for every sample.
+// ─── Procedural curve models (Flex Ultimate) ────────────────────────────
+var _FX_DEFAULTS = {
+  elastic: { model: 'elastic', amplitude: 1, frequency: 3, decay: 4, invert: false, flip: false },
+  bounce:  { model: 'bounce',  bounces: 3, stiffness: 0.6, invert: false, flip: false },
+  wave:    { model: 'wave',    frequency: 3, decay: 2, sharpness: 0, invert: false, flip: false },
+  steps:   { model: 'steps',   count: 8, position: 'end', invert: false, flip: false },
+};
+var _fxParamCache = {};
+var _fxUI = { model: null, rendered: null, inputs: {}, vals: {}, segs: {}, ptsLabel: null };
+
+function _fxClamp(v, lo, hi, def) {
+  var n = Number(v);
+  if (!isFinite(n)) return def;
+  return Math.max(lo, Math.min(hi, n));
+}
+
+function _fxClean(fx) {
+  if (!fx || !fx.model || !_FX_DEFAULTS[fx.model]) return null;
+  var m = fx.model;
+  var out = { model: m, invert: !!fx.invert, flip: !!fx.flip };
+  if (m === 'elastic') {
+    out.amplitude = Math.round(_fxClamp(fx.amplitude, 0, 2, 1) * 100) / 100;
+    out.frequency = Math.round(_fxClamp(fx.frequency, 0.25, 10, 3) * 100) / 100;
+    out.decay     = Math.round(_fxClamp(fx.decay, 0, 12, 4) * 100) / 100;
+  } else if (m === 'bounce') {
+    out.bounces   = Math.round(_fxClamp(fx.bounces, 1, 8, 3));
+    out.stiffness = Math.round(_fxClamp(fx.stiffness, 0.05, 0.95, 0.6) * 100) / 100;
+  } else if (m === 'wave') {
+    out.frequency = Math.round(_fxClamp(fx.frequency, 0.25, 12, 3) * 100) / 100;
+    out.decay     = Math.round(_fxClamp(fx.decay, 0, 10, 2) * 100) / 100;
+    out.sharpness = Math.round(_fxClamp(fx.sharpness, -1, 1, 0) * 100) / 100;
+  } else if (m === 'steps') {
+    out.count     = Math.round(_fxClamp(fx.count, 2, 32, 8));
+    out.position  = (fx.position === 'start' || fx.position === 'both') ? fx.position : 'end';
+  }
+  return out;
+}
+
+function _fxIsActive(c) {
+  var cur = c || getState().curve;
+  return !!(cur && cur.fx && _FX_DEFAULTS[cur.fx.model]);
+}
+
+function _fxModelOf(c) {
+  var cur = c || getState().curve;
+  if (_fxIsActive(cur)) return cur.fx.model;
+  if (_hasPts(cur)) return 'spline';
+  return 'bezier';
+}
+
+function _fxSig(fx) {
+  var c = _fxClean(fx);
+  if (!c) return '';
+  if (c.model === 'elastic') return ['e', c.amplitude, c.frequency, c.decay, c.invert ? 1 : 0, c.flip ? 1 : 0].join(':');
+  if (c.model === 'bounce')  return ['b', c.bounces, c.stiffness, c.invert ? 1 : 0, c.flip ? 1 : 0].join(':');
+  if (c.model === 'wave')    return ['w', c.frequency, c.decay, c.sharpness, c.invert ? 1 : 0, c.flip ? 1 : 0].join(':');
+  return ['s', c.count, c.position, c.invert ? 1 : 0, c.flip ? 1 : 0].join(':');
+}
+
+function _fxEvalElastic(fx, t) {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  var amp = Number(fx.amplitude); if (!isFinite(amp)) amp = 1;
+  var freq = Number(fx.frequency); if (!isFinite(freq)) freq = 3;
+  var dec = Number(fx.decay); if (!isFinite(dec)) dec = 4;
+  var w = Math.exp(-dec);
+  var err0 = 1 - amp;
+  var err1 = -amp * w * Math.cos(freq * Math.PI * 2);
+  var raw = 1 - amp * Math.exp(-dec * t) * Math.cos(freq * Math.PI * 2 * t);
+  return raw - (err0 * Math.exp(-2.5 * dec * t) * (1 - t) + err1 * t);
+}
+
+function _fxEvalBounce(fx, t) {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  var bounces = Number(fx.bounces); if (!isFinite(bounces)) bounces = 3;
+  var stiff = Number(fx.stiffness); if (!isFinite(stiff)) stiff = 0.6;
+  var segs = Math.round(bounces) + 1;
+  if (segs < 2) segs = 2;
+  var seg = Math.min(Math.floor(t * segs), segs - 1);
+  if (seg === 0) {
+    var lt = t * segs;
+    return lt * lt;
+  }
+  var segMid = (seg + 0.5) / segs;
+  var halfWidth = 0.5 / segs;
+  var nt = (t - segMid) / halfWidth;
+  return 1 - Math.pow(stiff, seg) * (1 - nt * nt);
+}
+
+function _fxEvalWave(fx, t) {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  var freq = Number(fx.frequency); if (!isFinite(freq)) freq = 3;
+  var dec = Number(fx.decay); if (!isFinite(dec)) dec = 2;
+  var sharp = Number(fx.sharpness); if (!isFinite(sharp)) sharp = 0;
+  var phase = t * freq;
+  var sig = Math.sin(phase * Math.PI * 2 - Math.PI / 2);
+  var s = 0.5 + 0.5 * sig;
+  var tri = Math.abs(((phase + 0.5) % 1) * 2 - 1);
+  var osc;
+  if (sharp > 0) {
+    osc = s + (tri - s) * sharp;
+  } else {
+    var expo = 1 / (1 + Math.abs(sharp));
+    var shaped = (sig < 0 ? -1 : 1) * Math.pow(Math.abs(sig), expo);
+    osc = 0.5 + 0.5 * shaped;
+  }
+  return 0.5 + (osc - 0.5) * Math.exp(-dec * t);
+}
+
+function _fxEvalSteps(fx, t) {
+  if (t <= 0) return 0;
+  if (t >= 0.999999) return 1;
+  var n = Math.max(1, Math.round(Number(fx.count) || 8));
+  var pos = fx.position || 'end';
+  if (pos === 'start') return Math.min(1, (Math.floor(t * n) + 1) / n);
+  if (pos === 'both') return Math.round(t * n) / n;
+  return Math.floor(t * n) / n;
+}
+
+function _fxEval(fx, x) {
+  var cx = Math.max(0, Math.min(1, x));
+  var inv = !!fx.invert;
+  var t = inv ? (1 - cx) : cx;
+  var y;
+  if (fx.model === 'elastic') y = _fxEvalElastic(fx, t);
+  else if (fx.model === 'bounce') y = _fxEvalBounce(fx, t);
+  else if (fx.model === 'wave') y = _fxEvalWave(fx, t);
+  else if (fx.model === 'steps') y = _fxEvalSteps(fx, t);
+  else y = t;
+  if (inv) y = 1 - y;
+  if (fx.flip) y = 1 - y;
+  return y;
+}
+
+function _fxConvertToSpline(c) {
+  var N = 8, eps = 1e-3;
+  var samples = [];
+  for (var i = 0; i <= N; i++) {
+    var x = i / N;
+    var y = Math.max(Y_CLAMP_MIN, Math.min(Y_CLAMP_MAX, sampleBezier(x, c)));
+    var x0 = Math.max(0, x - eps), x1 = Math.min(1, x + eps);
+    var dydx = (sampleBezier(x1, c) - sampleBezier(x0, c)) / Math.max(1e-5, x1 - x0);
+    samples.push({ x: x, y: y, dydx: dydx });
+  }
+  var dx3 = (1 / N) / 3;
+  var pts = [];
+  for (var j = 1; j < N; j++) {
+    var p = samples[j];
+    pts.push({
+      x: p.x,
+      y: p.y,
+      ix: p.x - dx3,
+      iy: Math.max(Y_CLAMP_MIN, Math.min(Y_CLAMP_MAX, p.y - p.dydx * dx3)),
+      ox: p.x + dx3,
+      oy: Math.max(Y_CLAMP_MIN, Math.min(Y_CLAMP_MAX, p.y + p.dydx * dx3)),
+      smooth: true
+    });
+  }
+  var s0 = samples[0], sN = samples[N];
+  return _normalizeCurve({
+    p1x: dx3,
+    p1y: Math.max(Y_CLAMP_MIN, Math.min(Y_CLAMP_MAX, s0.y + s0.dydx * dx3)),
+    p2x: 1 - dx3,
+    p2y: Math.max(Y_CLAMP_MIN, Math.min(Y_CLAMP_MAX, sN.y - sN.dydx * dx3)),
+    pts: pts
+  });
+}
+
 function sampleBezier(x, curve, segs) {
   var cx = Math.max(0, Math.min(1, x));
+  if (_fxIsActive(curve)) return _fxEval(curve.fx, cx);
   if (cx === 0) return 0;
   if (cx === 1) return 1;
   if (_hasPts(curve)) return _sampleMulti(cx, curve, segs);
@@ -129,8 +307,8 @@ function sampleBezier(x, curve, segs) {
 // Lowest and highest y the curve reaches, at least 0..1. Thumbnails stretch to
 // this so a Back or Bounce curve isn't clipped at the box edge.
 function _curveYBounds(c) {
-  var lo = 0, hi = 1, N = 32;
-  var segs = _hasPts(c) ? _segsOf(c) : null;
+  var lo = 0, hi = 1, N = _fxIsActive(c) ? 96 : 32;
+  var segs = (!_fxIsActive(c) && _hasPts(c)) ? _segsOf(c) : null;
   for (var i = 1; i < N; i++) {
     var y = sampleBezier(i / N, c, segs);
     if (y < lo) lo = y;
@@ -161,6 +339,7 @@ function _cloneCurve(c) {
     }
   }
   if (c.bounce) { var bn = _bnClean(c.bounce); if (bn) out.bounce = bn; } // Bounce mode's settings (see _bnBuild)
+  if (c.fx) { var fx = _fxClean(c.fx); if (fx) out.fx = fx; }
   return out;
 }
 
@@ -264,6 +443,32 @@ function _rowCurveD(c) {
 
 // Curve outline as an SVG path; tx/ty map normalised coords to pixels
 function _curvePathTx(c, tx, ty) {
+  if (_fxIsActive(c)) {
+    var fx = c.fx, xs = [0], eps = 1e-4;
+    if (fx.model === 'steps') {
+      var n = Math.max(1, Math.round(Number(fx.count) || 8));
+      var knots = [], k;
+      for (k = 1; k < n; k++) { knots.push(k / n); }
+      if (fx.position === 'both') {
+        for (k = 0; k < n; k++) knots.push((k + 0.5) / n);
+      }
+      if (fx.invert) knots = knots.map(function(v) { return 1 - v; });
+      knots.forEach(function(v) {
+        if (v - eps > 0 && v - eps < 1) xs.push(v - eps);
+        if (v + eps > 0 && v + eps < 1) xs.push(v + eps);
+      });
+      xs.push(1);
+      xs.sort(function(a, b) { return a - b; });
+    } else {
+      var N = 120;
+      for (var j = 1; j <= N; j++) xs.push(j / N);
+    }
+    var p = 'M' + tx(xs[0]) + ',' + ty(_fxEval(fx, xs[0]));
+    for (var m = 1; m < xs.length; m++) {
+      p += ' L' + tx(xs[m]) + ',' + ty(_fxEval(fx, xs[m]));
+    }
+    return p;
+  }
   var segs = _segsOf(c), d = 'M' + tx(0) + ',' + ty(0);
   for (var i = 0; i < segs.length; i++) {
     var s = segs[i];
@@ -460,6 +665,7 @@ function _setPointSmooth(i, on) {
 // Text form for copy/paste: cubic-bezier() for a plain curve, opencurve() once it has
 // points:  opencurve(p1x, p1y, p2x, p2y, x y ix iy ox oy smooth, ...)
 function _curveToText(c) {
+  if (_fxIsActive(c)) return 'ocfx(' + JSON.stringify(c.fx) + ')';
   if (!_hasPts(c)) return 'cubic-bezier(' + c.p1x + ', ' + c.p1y + ', ' + c.p2x + ', ' + c.p2y + ')';
   var r = function(v) { return Math.round(v * 1000) / 1000; };
   var parts = [r(c.p1x), r(c.p1y), r(c.p2x), r(c.p2y)];
@@ -470,6 +676,13 @@ function _curveToText(c) {
   return 'opencurve(' + parts.join(', ') + ')';
 }
 function _curveFromText(text) {
+  var fm = text && text.match(/ocfx\(([^)]+)\)/i);
+  if (fm) {
+    try {
+      var fx = _fxClean(JSON.parse(fm[1]));
+      if (fx) return { p1x: 0.42, p1y: 0, p2x: 0.58, p2y: 1, fx: fx };
+    } catch (_) {}
+  }
   var m = text && text.match(/opencurve\(([^)]*)\)/i);
   if (!m) {
     // The other half of what _curveToText writes: a curve without points is cubic-bezier()
@@ -498,6 +711,11 @@ function _curveFromText(text) {
 // reflects it across the diagonal, which is the inverse easing: an in-out
 // becomes an out-in. Both undo themselves when pressed twice.
 function _flipCurve(c) {
+  if (_fxIsActive(c)) {
+    var fc = _cloneCurve(c);
+    fc.fx.invert = !fc.fx.invert;
+    return fc;
+  }
   var o = { p1x: 1 - c.p2x, p1y: 1 - c.p2y, p2x: 1 - c.p1x, p2y: 1 - c.p1y };
   if (_hasPts(c)) {
     o.pts = [];
@@ -509,6 +727,11 @@ function _flipCurve(c) {
   return _normalizeCurve(o);
 }
 function _invertCurve(c) {
+  if (_fxIsActive(c)) {
+    var ic = _cloneCurve(c);
+    ic.fx.flip = !ic.fx.flip;
+    return ic;
+  }
   // x and y swap. y may sit outside 0..1 (overshoot) but x can't, so clamp it.
   function cx(v) { return Math.max(0, Math.min(1, v)); }
   var o = { p1x: cx(c.p1y), p1y: c.p1x, p2x: cx(c.p2y), p2y: c.p2x };
@@ -784,7 +1007,7 @@ function _svgShow(id, on) {
 
 // Handles, tangents and the diagonal in bezier mode; the peak marker and bezier ghost in peak mode
 function _applyPeakVisibility() {
-  var hd = !_peakMode && !_bounceMode; // Bounce mode hides the handles too: its two dots stand in
+  var hd = !_peakMode && !_bounceMode && !_fxIsActive(); // Bounce/Peak/Procedural modes hide Bezier handles
   _svgShow('sg-tan1', hd);
   _svgShow('sg-tan2', hd);
   _svgShow('sg-h1',   hd);
@@ -847,6 +1070,11 @@ function _stylePeakBtn() {
 
 function _setPeakMode(on) {
   if (on && _bounceMode) _setBounceMode(false); // one mode at a time
+  if (on && _fxIsActive()) {
+    var cleared = _cloneCurve(getState().curve);
+    delete cleared.fx;
+    setState({ curve: cleared });
+  }
   _peakMode = !!on;
   localStorage.setItem(_PEAK_KEY, _peakMode ? 'on' : 'off');
   _applyPeakVisibility();
@@ -1017,6 +1245,11 @@ function _setBounceMode(on) {
   on = !!on;
   if (on === _bounceMode) return;
   if (on && _peakMode) _setPeakMode(false);
+  if (on && _fxIsActive()) {
+    var cleared = _cloneCurve(getState().curve);
+    delete cleared.fx;
+    setState({ curve: cleared });
+  }
   _bounceMode = on;
   var panel = document.getElementById('bounce-panel');
   var disp = on ? 'flex' : 'none';
@@ -1426,7 +1659,7 @@ var _AUTO_ZOOM_MS     = 200;
 function _zoomToFit(c) {
   var none = { z: 1, oy: 0.5 };
   if (!c || !_svgW || !_svgH || _peakMode) return none; // the A-curve bell always fits
-  var lo = 0, hi = 1, N = 128, segs = _hasPts(c) ? _segsOf(c) : null;
+  var lo = 0, hi = 1, N = _fxIsActive(c) ? 160 : 128, segs = (!_fxIsActive(c) && _hasPts(c)) ? _segsOf(c) : null;
   for (var i = 1; i < N; i++) {
     var y = sampleBezier(i / N, c, segs);
     if (y < lo) lo = y;
@@ -1673,6 +1906,7 @@ function initGraphEditor(svg) {
   var liveCurve = null;
   var dragRect  = null;
   var dragMoved = false; // a pointermove actually changed the curve this drag
+  var fxDragStart = null;
 
   // Every inline style write relayouts the panel in UXP, and a hover fires many
   // pointermoves a second, so the cursor is written only when it changes.
@@ -1682,7 +1916,7 @@ function initGraphEditor(svg) {
   // rect and curve are optional: the hover path measures and clones once per
   // move and passes them in, instead of each helper doing its own.
   function hitTest(e, rect, curve) {
-    if (_peakMode || _bounceMode) return null;
+    if (_peakMode || _bounceMode || _fxIsActive()) return null;
     rect = rect || dragRect || svg.getBoundingClientRect();
     var raw  = _unscale(e.clientX - rect.left, e.clientY - rect.top);
     var c    = curve || liveCurve || getState().curve;
@@ -1743,26 +1977,55 @@ function initGraphEditor(svg) {
       _applyPeakPointer(e);
       return;
     }
+    if (_fxIsActive()) {
+      var fxRect = svg.getBoundingClientRect();
+      var fxRaw  = _unscale(e.clientX - fxRect.left, e.clientY - fxRect.top);
+      var fxN    = svgToNorm(fxRaw.cx, fxRaw.cy, _svgW, _svgH);
+      liveCurve = _cloneCurve(getState().curve);
+      fxDragStart = { nx: fxN.nx, ny: fxN.ny, fx: _fxClean(liveCurve.fx) };
+      svg.setPointerCapture(e.pointerId);
+      dragging = 'fx';
+      dragMoved = false;
+      dragRect = fxRect;
+      _isDragging = true;
+      e.preventDefault();
+      setCursor('grabbing');
+      return;
+    }
     var hit = hitTest(e);
     if (!hit) {
-      // Snap the closest handle (never an anchor) to the click position
       var rect = svg.getBoundingClientRect();
       var raw  = _unscale(e.clientX - rect.left, e.clientY - rect.top);
       var c    = _cloneCurve(getState().curve);
       delete c.bounce; // hand-edited
-      var cands = [{ k: 'p1' }, { k: 'p2' }];
-      for (var pi = 0; pi < (c.pts || []).length; pi++) { cands.push({ k: 'in', i: pi }); cands.push({ k: 'out', i: pi }); }
-      var best = null, bestD = Infinity;
-      for (var ci = 0; ci < cands.length; ci++) {
-        var hp = _handlePos(c, cands[ci]), sp = normToSVG(hp.x, hp.y, _svgW, _svgH);
-        var dd = Math.hypot(raw.cx - sp.cx, raw.cy - sp.cy);
-        if (dd < bestD) { bestD = dd; best = cands[ci]; }
+      delete c.fx;
+      var n    = svgToNorm(raw.cx, raw.cy, _svgW, _svgH);
+      if ((e.ctrlKey || e.metaKey) && n.nx > 0.03 && n.nx < 0.97) {
+        var splitX = Math.max(0.03, Math.min(0.97, n.nx));
+        var spC = _splitCurveAt(c, splitX);
+        var bestI = -1, bestDist = Infinity;
+        for (var si = 0; si < (spC.pts || []).length; si++) {
+          var sd = Math.abs(spC.pts[si].x - splitX);
+          if (sd < bestDist) { bestDist = sd; bestI = si; }
+        }
+        setState({ curve: spC });
+        updateDynamicSVG(getState().curve, _svgW, _svgH);
+        if (bestI >= 0) hit = { k: 'a', i: bestI };
+      } else {
+        // Snap the closest handle (never an anchor) to the click position
+        var cands = [{ k: 'p1' }, { k: 'p2' }];
+        for (var pi = 0; pi < (c.pts || []).length; pi++) { cands.push({ k: 'in', i: pi }); cands.push({ k: 'out', i: pi }); }
+        var best = null, bestD = Infinity;
+        for (var ci = 0; ci < cands.length; ci++) {
+          var hp = _handlePos(c, cands[ci]), sp = normToSVG(hp.x, hp.y, _svgW, _svgH);
+          var dd = Math.hypot(raw.cx - sp.cx, raw.cy - sp.cy);
+          if (dd < bestD) { bestD = dd; best = cands[ci]; }
+        }
+        hit = best;
+        _setHandle(c, hit, Math.max(0, Math.min(1, n.nx)), n.ny, e.altKey, e.ctrlKey || e.metaKey);
+        setState({ curve: c });
+        updateDynamicSVG(getState().curve, _svgW, _svgH);
       }
-      hit = best;
-      var n  = svgToNorm(raw.cx, raw.cy, _svgW, _svgH);
-      _setHandle(c, hit, Math.max(0, Math.min(1, n.nx)), n.ny, e.altKey, e.ctrlKey || e.metaKey);
-      setState({ curve: c });
-      updateDynamicSVG(getState().curve, _svgW, _svgH);
     }
     svg.setPointerCapture(e.pointerId);
     dragging    = hit;
@@ -1790,6 +2053,35 @@ function initGraphEditor(svg) {
   svg.addEventListener('pointermove', function(e) {
     if (dragging === 'peak') { _applyPeakPointer(e); return; }
     if (dragging === 'bn-hit' || dragging === 'bn-top') { _applyBnPointer(e); return; }
+    if (dragging === 'fx' && fxDragStart && liveCurve && liveCurve.fx) {
+      dragMoved = true;
+      var fRect = dragRect || svg.getBoundingClientRect();
+      var fRaw  = _unscale(e.clientX - fRect.left, e.clientY - fRect.top);
+      var fNorm = svgToNorm(fRaw.cx, fRaw.cy, _svgW, _svgH);
+      var dx = fNorm.nx - fxDragStart.nx;
+      var dy = fNorm.ny - fxDragStart.ny;
+      var base = fxDragStart.fx;
+      var nextFx = _fxClean(base);
+      if (base.model === 'elastic') {
+        nextFx.frequency = base.frequency + dx * 6;
+        if (e.altKey) nextFx.decay = base.decay - dy * 8;
+        else nextFx.amplitude = base.amplitude + dy * 1.5;
+      } else if (base.model === 'bounce') {
+        nextFx.bounces = Math.round(base.bounces + dx * 7);
+        nextFx.stiffness = base.stiffness + dy * 0.7;
+      } else if (base.model === 'wave') {
+        nextFx.frequency = base.frequency + dx * 8;
+        if (e.altKey) nextFx.sharpness = base.sharpness + dy * 1.5;
+        else nextFx.decay = base.decay - dy * 7;
+      } else if (base.model === 'steps') {
+        nextFx.count = Math.round(base.count + dx * 20);
+      }
+      liveCurve.fx = _fxClean(nextFx);
+      _fxParamCache[liveCurve.fx.model] = _fxClean(liveCurve.fx);
+      updateDynamicSVG(liveCurve, _svgW, _svgH);
+      _fxSyncUI(liveCurve);
+      return;
+    }
     if (dragging) {
       // coords updated in hot path below
     } else {
@@ -1810,6 +2102,11 @@ function initGraphEditor(svg) {
         _setHandleHover(null);
         var hw = _bnDotAt(_unscale(e.clientX - rectH.left, e.clientY - rectH.top), HANDLE_R + HIT_TOLERANCE + 4);
         setCursor(hw === 'hit' ? 'ew-resize' : hw === 'top' ? 'ns-resize' : 'pointer');
+        return;
+      }
+      if (_fxIsActive()) {
+        _setHandleHover(null);
+        setCursor(_fxModelOf() === 'steps' ? 'ew-resize' : 'move');
         return;
       }
       var curveH = liveCurve || getState().curve;
@@ -1906,8 +2203,15 @@ function initGraphEditor(svg) {
     if (dragging === 'bn-hit' || dragging === 'bn-top') {
       _bnDrag = false;
       if (dragMoved) _bnSet({}, false); // commit what the drag left, as a slider release does
+    } else if (dragging === 'fx') {
+      if (dragMoved && liveCurve) {
+        setState({ curve: liveCurve });
+        _autoZoomFor(liveCurve);
+        _fxSyncUI(liveCurve);
+      }
+      fxDragStart = null;
     } else if (dragMoved) {
-      if (liveCurve) delete liveCurve.bounce; // hand-edited: no longer the curve Bounce mode built
+      if (liveCurve) { delete liveCurve.bounce; delete liveCurve.fx; } // hand-edited
       setState({ curve: liveCurve });
     }
     dragMoved = false;
@@ -1976,6 +2280,10 @@ var PRESETS = {
       { x: 0.9091, y: 1, ix: 0.8485, iy: 0.9167, ox: 0.9394, oy: 0.9792, smooth: false },
     ],
   },
+  'flex-elastic': { p1x: 0.42, p1y: 0, p2x: 0.58, p2y: 1, fx: { model: 'elastic', amplitude: 1, frequency: 3, decay: 4, invert: false, flip: false } },
+  'flex-bounce':  { p1x: 0.42, p1y: 0, p2x: 0.58, p2y: 1, fx: { model: 'bounce',  bounces: 3, stiffness: 0.6, invert: false, flip: false } },
+  'flex-wave':    { p1x: 0.42, p1y: 0, p2x: 0.58, p2y: 1, fx: { model: 'wave',    frequency: 3, decay: 2, sharpness: 0, invert: false, flip: false } },
+  'flex-steps':   { p1x: 0.42, p1y: 0, p2x: 0.58, p2y: 1, fx: { model: 'steps',   count: 8, position: 'end', invert: false, flip: false } },
 };
 
 var BUILT_IN_PRESETS = [
@@ -1988,6 +2296,10 @@ var BUILT_IN_PRESETS = [
   { id: 'overshoot',    name: 'Overshoot',    curve: PRESETS['overshoot'],    builtIn: true },
   { id: 'anticipate',   name: 'Anticipate',   curve: PRESETS['anticipate'],   builtIn: true },
   { id: 'bounce',       name: 'Bounce',       curve: PRESETS['bounce'],       builtIn: true },
+  { id: 'flex-elastic', name: 'Elastic',      curve: PRESETS['flex-elastic'], builtIn: true },
+  { id: 'flex-bounce',  name: 'Bouncy',       curve: PRESETS['flex-bounce'],  builtIn: true },
+  { id: 'flex-wave',    name: 'Wave',         curve: PRESETS['flex-wave'],    builtIn: true },
+  { id: 'flex-steps',   name: 'Steps',        curve: PRESETS['flex-steps'],   builtIn: true },
 ];
 
 // Frame count of the selected keyframe pairs for the status strip: "24 frames",
@@ -2319,6 +2631,11 @@ var _icReplace = '<svg width="16" height="16" viewBox="0 0 14 14" fill="none">'
 // available). Shape only: a point's smooth flag is ignored.
 function _sameCurve(a, b) {
   if (!a || !b) return false;
+  var afx = _fxIsActive(a), bfx = _fxIsActive(b);
+  if (afx || bfx) {
+    if (!afx || !bfx) return false;
+    return _fxSig(a.fx) === _fxSig(b.fx);
+  }
   var d = function(x, y) { return Math.abs((x || 0) - (y || 0)) <= 1e-4; };
   if (!d(a.p1x, b.p1x) || !d(a.p1y, b.p1y) || !d(a.p2x, b.p2x) || !d(a.p2y, b.p2y)) return false;
   var ap = _hasPts(a) ? a.pts : [], bp = _hasPts(b) ? b.pts : [];
@@ -3830,6 +4147,266 @@ function _statusMsg(s, showClip) {
   return showClip ? '\u00b7 ' + msg : msg;
 }
 
+// ─── Flex curve model strip & parameters UI ──────────────────────────────
+var _FX_PARAM_DEFS = {
+  elastic: [
+    { key: 'amplitude', label: 'Amplitude', min: 0,    max: 2,    step: 0.01, fmt: function(v) { return Number(v).toFixed(2); } },
+    { key: 'frequency', label: 'Frequency', min: 0.25, max: 10,   step: 0.01, fmt: function(v) { return Number(v).toFixed(2); } },
+    { key: 'decay',     label: 'Decay',     min: 0,    max: 12,   step: 0.05, fmt: function(v) { return Number(v).toFixed(2); } },
+  ],
+  bounce: [
+    { key: 'bounces',   label: 'Bounces',   min: 1,    max: 8,    step: 1,    fmt: function(v) { return String(Math.round(v)); } },
+    { key: 'stiffness', label: 'Stiffness', min: 0.05, max: 0.95, step: 0.01, fmt: function(v) { return Number(v).toFixed(2); } },
+  ],
+  wave: [
+    { key: 'frequency', label: 'Frequency', min: 0.25, max: 12,   step: 0.05, fmt: function(v) { return Number(v).toFixed(2); } },
+    { key: 'decay',     label: 'Decay',     min: 0,    max: 10,   step: 0.05, fmt: function(v) { return Number(v).toFixed(2); } },
+    { key: 'sharpness', label: 'Shape',     min: -1,   max: 1,    step: 0.01, fmt: function(v) { return Number(v).toFixed(2); } },
+  ],
+  steps: [
+    { key: 'count',     label: 'Steps',     min: 2,    max: 32,   step: 1,    fmt: function(v) { return String(Math.round(v)); } },
+  ],
+};
+
+function _fxSetParam(key, val, commitNow) {
+  var c = _cloneCurve(getState().curve);
+  if (!_fxIsActive(c)) return;
+  c.fx[key] = val;
+  c.fx = _fxClean(c.fx);
+  _fxParamCache[c.fx.model] = _fxClean(c.fx);
+  if (commitNow !== false) {
+    _cancelCurveAnim();
+    setState({ curve: c });
+    _autoZoomFor(c);
+  }
+  if (_svgW > 0 && _svgH > 0) updateDynamicSVG(c, _svgW, _svgH);
+  _fxSyncUI(c);
+}
+
+function _fxSelectModel(model) {
+  if (_peakMode) _setPeakMode(false);
+  if (_bounceMode) _setBounceMode(false);
+  var cur = getState().curve || { p1x: 0.42, p1y: 0, p2x: 0.58, p2y: 1 };
+  var next;
+  if (model === 'bezier') {
+    next = { p1x: cur.p1x, p1y: cur.p1y, p2x: cur.p2x, p2y: cur.p2y };
+    if (_fxIsActive(cur) || (typeof next.p1x !== 'number')) {
+      next = { p1x: 0.42, p1y: 0, p2x: 0.58, p2y: 1 };
+    }
+    next = _normalizeCurve(next);
+  } else if (model === 'spline') {
+    if (_fxIsActive(cur)) {
+      next = _fxConvertToSpline(cur);
+    } else if (_hasPts(cur)) {
+      next = _cloneCurve(cur);
+      delete next.fx;
+      delete next.bounce;
+    } else {
+      next = _splitCurveAt(cur, 0.5);
+      delete next.fx;
+      delete next.bounce;
+    }
+  } else if (_FX_DEFAULTS[model]) {
+    var seed = _fxParamCache[model] || _FX_DEFAULTS[model];
+    var cleanFx = _fxClean(seed);
+    _fxParamCache[model] = _fxClean(cleanFx);
+    next = { p1x: 0.42, p1y: 0, p2x: 0.58, p2y: 1, fx: cleanFx };
+  } else {
+    return;
+  }
+  _cancelCurveAnim();
+  setState({ curve: next });
+  _applyPeakVisibility();
+  _autoZoomFor(next);
+  if (_svgW > 0 && _svgH > 0) updateDynamicSVG(next, _svgW, _svgH);
+  _fxSyncUI(next);
+}
+
+function _fxStartValEdit(def, valEl, curCurve) {
+  var row = valEl.parentNode;
+  if (!row || row.querySelector('.fx-param-edit')) return;
+  var inp = document.createElement('input');
+  inp.type = 'text';
+  inp.className = 'fx-param-edit';
+  var fx = (curCurve && curCurve.fx) || (getState().curve && getState().curve.fx) || {};
+  inp.value = def.fmt(fx[def.key] != null ? fx[def.key] : def.min);
+  valEl.style.display = 'none';
+  row.appendChild(inp);
+  inp.focus();
+  inp.select();
+  var finished = false;
+  function finish(commit) {
+    if (finished) return;
+    finished = true;
+    var parsed = parseFloat(String(inp.value).replace(',', '.'));
+    if (inp.parentNode) inp.parentNode.removeChild(inp);
+    valEl.style.display = '';
+    if (commit && isFinite(parsed)) {
+      _fxSetParam(def.key, parsed, true);
+    }
+  }
+  inp.addEventListener('keydown', function(ev) {
+    if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+  });
+  inp.addEventListener('blur', function() { finish(true); });
+}
+
+function _fxRenderParams(model) {
+  var panel = document.getElementById('fx-params-panel');
+  if (!panel) return;
+  _fxUI.rendered = model;
+  _fxUI.inputs = {};
+  _fxUI.vals = {};
+  _fxUI.segs = {};
+  _fxUI.ptsLabel = null;
+  panel.innerHTML = '';
+  if (model === 'bezier') {
+    panel.style.display = 'none';
+    return;
+  }
+  panel.style.display = 'flex';
+  if (model === 'spline') {
+    var bar = document.createElement('div');
+    bar.className = 'fx-hint-bar';
+    var info = document.createElement('span');
+    var btns = document.createElement('div');
+    btns.style.cssText = 'display:flex;gap:4px;';
+    var addB = document.createElement('button');
+    addB.type = 'button';
+    addB.className = 'fx-hint-btn';
+    addB.textContent = '+ Point';
+    addB.addEventListener('click', function() { _addPoint(); });
+    var smB = document.createElement('button');
+    smB.type = 'button';
+    smB.className = 'fx-hint-btn';
+    smB.textContent = 'Smooth All';
+    smB.addEventListener('click', function() {
+      var c = _cloneCurve(getState().curve);
+      var pts = c.pts || [];
+      for (var i = 0; i < pts.length; i++) {
+        pts[i].smooth = true;
+        var nextX = i === pts.length - 1 ? 1 : pts[i + 1].x;
+        _mirrorHandle(pts[i], 'in', pts[i].x, nextX, true);
+      }
+      _commitCurve(c);
+    });
+    btns.appendChild(addB);
+    btns.appendChild(smB);
+    bar.appendChild(info);
+    bar.appendChild(btns);
+    panel.appendChild(bar);
+    _fxUI.ptsLabel = info;
+    return;
+  }
+  var defs = _FX_PARAM_DEFS[model] || [];
+  defs.forEach(function(def) {
+    var row = document.createElement('div');
+    row.className = 'fx-param-row';
+    var lb = document.createElement('span');
+    lb.className = 'fx-param-label';
+    lb.textContent = def.label;
+    var sl = document.createElement('input');
+    sl.type = 'range';
+    sl.className = 'fx-param-slider';
+    sl.min = String(def.min);
+    sl.max = String(def.max);
+    sl.step = String(def.step);
+    var vl = document.createElement('span');
+    vl.className = 'fx-param-val';
+    vl.title = 'Click to type value';
+    sl.addEventListener('input', function() {
+      _fxSetParam(def.key, parseFloat(sl.value), true);
+    });
+    vl.addEventListener('click', function() {
+      _fxStartValEdit(def, vl, getState().curve);
+    });
+    row.appendChild(lb);
+    row.appendChild(sl);
+    row.appendChild(vl);
+    panel.appendChild(row);
+    _fxUI.inputs[def.key] = sl;
+    _fxUI.vals[def.key] = { el: vl, def: def };
+  });
+  if (model === 'steps') {
+    var posRow = document.createElement('div');
+    posRow.className = 'fx-param-row';
+    var posLb = document.createElement('span');
+    posLb.className = 'fx-param-label';
+    posLb.textContent = 'Hold';
+    var seg = document.createElement('div');
+    seg.className = 'fx-seg';
+    [['end', 'End'], ['start', 'Start'], ['both', 'Mid']].forEach(function(pair) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = pair[1];
+      b.addEventListener('click', function() { _fxSetParam('position', pair[0], true); });
+      seg.appendChild(b);
+      _fxUI.segs[pair[0]] = b;
+    });
+    posRow.appendChild(posLb);
+    posRow.appendChild(seg);
+    panel.appendChild(posRow);
+    var note = document.createElement('div');
+    note.className = 'fx-hint-bar';
+    note.innerHTML = '<span>Stepped ease &middot; auto-bakes 1-frame keyframes</span>';
+    panel.appendChild(note);
+  }
+}
+
+function _fxSyncUI(arg) {
+  var c = (arg && arg.curve) ? arg.curve : (arg && typeof arg.p1x === 'number') ? arg : getState().curve;
+  if (!c) return;
+  var model = _fxModelOf(c);
+  var activeFx = _fxIsActive(c);
+  if (activeFx !== _fxUI.lastFxActive) {
+    _fxUI.lastFxActive = activeFx;
+    _applyPeakVisibility();
+    if (_svgW > 0 && _svgH > 0 && !_isDragging) updateDynamicSVG(c, _svgW, _svgH);
+  }
+  var bar = document.getElementById('fx-model-bar');
+  if (bar) {
+    var btns = bar.querySelectorAll('.fx-model-btn');
+    for (var i = 0; i < btns.length; i++) {
+      var bm = btns[i].getAttribute('data-fx-model');
+      btns[i].classList.toggle('is-active', bm === model);
+      btns[i].setAttribute('aria-selected', bm === model ? 'true' : 'false');
+    }
+  }
+  if (_fxUI.rendered !== model) _fxRenderParams(model);
+  if (model === 'spline' && _fxUI.ptsLabel) {
+    var cnt = (c.pts || []).length;
+    _fxUI.ptsLabel.textContent = cnt + (cnt === 1 ? ' anchor · Ctrl+Click graph to add' : ' anchors · Ctrl+Click graph to add');
+  } else if (activeFx && c.fx) {
+    _fxParamCache[c.fx.model] = _fxClean(c.fx);
+    for (var k in _fxUI.inputs) {
+      if (_fxUI.inputs[k] && c.fx[k] != null) _fxUI.inputs[k].value = String(c.fx[k]);
+    }
+    for (var vk in _fxUI.vals) {
+      var rec = _fxUI.vals[vk];
+      if (rec && rec.el && c.fx[vk] != null) rec.el.textContent = rec.def.fmt(c.fx[vk]);
+    }
+    for (var sk in _fxUI.segs) {
+      if (_fxUI.segs[sk]) _fxUI.segs[sk].classList.toggle('is-active', (c.fx.position || 'end') === sk);
+    }
+  }
+}
+
+function _fxInit() {
+  var bar = document.getElementById('fx-model-bar');
+  if (bar) {
+    var btns = bar.querySelectorAll('.fx-model-btn');
+    for (var i = 0; i < btns.length; i++) {
+      (function(btn) {
+        var m = btn.getAttribute('data-fx-model');
+        btn.addEventListener('click', function() { _fxSelectModel(m); });
+      })(btns[i]);
+    }
+  }
+  _fxUI.lastFxActive = _fxIsActive();
+  _fxSyncUI(getState().curve);
+}
+
 // ─── Panel init ───────────────────────────────────────────────────────────
 function initPanel() {
   console.log('[OC] initPanel called');
@@ -3838,6 +4415,9 @@ function initPanel() {
   if (svg) {
     initGraphEditor(svg);
   }
+
+  _fxInit();
+  stateListeners.push(_fxSyncUI);
 
   // A-curve (peak) mode toggle
   _tlInit(); // mini timeline strip along the bottom
@@ -3865,7 +4445,11 @@ function initPanel() {
   if (addPtBtn) {
     _attachTooltip(addPtBtn, 'Add a point to the curve', 'right');
     // In A-curve mode the point would have no handles to grab, so adding one switches back
-    addPtBtn.addEventListener('click', function() { if (_peakMode) _setPeakMode(false); _addPoint(); });
+    addPtBtn.addEventListener('click', function() {
+      if (_peakMode) _setPeakMode(false);
+      if (_fxIsActive()) { _fxSelectModel('spline'); return; }
+      _addPoint();
+    });
   }
 
   // Flip / Invert: one-press curve transforms (see _flipCurve / _invertCurve)

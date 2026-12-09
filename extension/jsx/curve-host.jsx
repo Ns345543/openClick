@@ -1210,8 +1210,10 @@ function _ocWriteTarget(tg, curve, stepReq, bSeqId) {
   var isAudio = !!tg.ref.isAudio;
   var count = 0, err = null;
 
-  // Short pairs are always written densely enough to get at least two keyframes
-  var step = Math.max(1, Math.min(stepReq, Math.floor((totalFrames - 1) / 2)));
+  // Short pairs (or Steps curves) are written at 1-frame precision so jumps stay crisp
+  var step = (curve && curve.fx && curve.fx.model === 'steps')
+    ? 1
+    : Math.max(1, Math.min(stepReq, Math.floor((totalFrames - 1) / 2)));
   var addedTimes = [];
   var frames = [], eased = [];
   for (var f = step; f < totalFrames; f += step) { frames.push(f); eased.push(_sampleBezier(f / totalFrames, curve)); }
@@ -1909,6 +1911,7 @@ function bakeKeyframes(argsJSON) {
     // Keyframe spacing from the panel's Settings (1, 2 or 4 frames)
     var stepReq = Math.max(1, parseInt(args.step, 10) || 1);
     var applyMode = (args.mode === 'handles' || args.mode === 'smart') ? args.mode : 'bake';
+    if (curve && curve.fx && curve.fx.model === 'steps') applyMode = 'bake';
     var bSeqId = '';
 
     var project = app.project;
@@ -2236,6 +2239,7 @@ function _ocRebake(info, hit, curve, stepReq, prev, modeOverride) {
   var targetMode = (modeOverride === 'handles' || modeOverride === 'smart' || modeOverride === 'bake')
     ? modeOverride
     : (info.mode || (info.isHandles ? 'handles' : 'bake'));
+  if (curve && curve.fx && curve.fx.model === 'steps') targetMode = 'bake';
   var stepVal = Math.max(1, parseInt(stepReq, 10) || 1);
   var w = (targetMode === 'handles')
     ? _ocWriteHandlesTarget(tg, curve, stepVal, info.seqId || '')
@@ -2265,6 +2269,7 @@ function replaceBake(argsJSON) {
     var ids = args.ids || [];
     var stepReq = Math.max(1, parseInt(args.step, 10) || 1);
     var reqMode = (args.mode === 'handles' || args.mode === 'smart' || args.mode === 'bake') ? args.mode : null;
+    if (args.curve && args.curve.fx && args.curve.fx.model === 'steps') reqMode = 'bake';
     var sequence = app.project.activeSequence;
     if (!sequence) return _jsonStringify({ success: false, error: 'No active sequence' });
     var batch = [], newIds = [], replaced = 0, skipped = 0, gone = 0, failed = 0;
@@ -2661,8 +2666,86 @@ function _tForX(x, p1x, p2x) {
   return (lo + hi) / 2;
 }
 
+function _fxNum(v, def) {
+  var n = Number(v);
+  return isFinite(n) ? n : def;
+}
+function _fxEvalElastic(fx, t) {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  var amp = _fxNum(fx.amplitude, 1);
+  var freq = _fxNum(fx.frequency, 3);
+  var dec = _fxNum(fx.decay, 4);
+  var w = Math.exp(-dec);
+  var err0 = 1 - amp;
+  var err1 = -amp * w * Math.cos(freq * Math.PI * 2);
+  var raw = 1 - amp * Math.exp(-dec * t) * Math.cos(freq * Math.PI * 2 * t);
+  return raw - (err0 * Math.exp(-2.5 * dec * t) * (1 - t) + err1 * t);
+}
+function _fxEvalBounce(fx, t) {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  var bounces = _fxNum(fx.bounces, 3);
+  var stiff = _fxNum(fx.stiffness, 0.6);
+  var segs = Math.round(bounces) + 1;
+  if (segs < 2) segs = 2;
+  var seg = Math.min(Math.floor(t * segs), segs - 1);
+  if (seg === 0) {
+    var lt = t * segs;
+    return lt * lt;
+  }
+  var segMid = (seg + 0.5) / segs;
+  var halfWidth = 0.5 / segs;
+  var nt = (t - segMid) / halfWidth;
+  return 1 - Math.pow(stiff, seg) * (1 - nt * nt);
+}
+function _fxEvalWave(fx, t) {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  var freq = _fxNum(fx.frequency, 3);
+  var dec = _fxNum(fx.decay, 2);
+  var sharp = _fxNum(fx.sharpness, 0);
+  var phase = t * freq;
+  var sig = Math.sin(phase * Math.PI * 2 - Math.PI / 2);
+  var s = 0.5 + 0.5 * sig;
+  var tri = Math.abs(((phase + 0.5) % 1) * 2 - 1);
+  var osc;
+  if (sharp > 0) {
+    osc = s + (tri - s) * sharp;
+  } else {
+    var expo = 1 / (1 + Math.abs(sharp));
+    var shaped = (sig < 0 ? -1 : 1) * Math.pow(Math.abs(sig), expo);
+    osc = 0.5 + 0.5 * shaped;
+  }
+  return 0.5 + (osc - 0.5) * Math.exp(-dec * t);
+}
+function _fxEvalSteps(fx, t) {
+  if (t <= 0) return 0;
+  if (t >= 0.999999) return 1;
+  var n = Math.max(1, Math.round(_fxNum(fx.count, 8)));
+  var pos = fx.position || 'end';
+  if (pos === 'start') return Math.min(1, (Math.floor(t * n) + 1) / n);
+  if (pos === 'both') return Math.round(t * n) / n;
+  return Math.floor(t * n) / n;
+}
+function _fxEval(fx, x) {
+  var cx = Math.max(0, Math.min(1, x));
+  var inv = !!fx.invert;
+  var t = inv ? (1 - cx) : cx;
+  var y;
+  if (fx.model === 'elastic') y = _fxEvalElastic(fx, t);
+  else if (fx.model === 'bounce') y = _fxEvalBounce(fx, t);
+  else if (fx.model === 'wave') y = _fxEvalWave(fx, t);
+  else if (fx.model === 'steps') y = _fxEvalSteps(fx, t);
+  else y = t;
+  if (inv) y = 1 - y;
+  if (fx.flip) y = 1 - y;
+  return y;
+}
+
 function _sampleBezier(x, curve) {
   var cx = Math.max(0, Math.min(1, x));
+  if (curve && curve.fx && curve.fx.model) return _fxEval(curve.fx, cx);
   if (cx === 0) return 0;
   if (cx === 1) return 1;
   if (curve.pts && curve.pts.length) return _ocSampleMulti(cx, curve);

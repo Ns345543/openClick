@@ -13,7 +13,7 @@
       <img class="brand-icon" src="assets/icon.png" alt="">
       <span class="brand-title">openClick</span>
       <span class="brand-divider" aria-hidden="true"></span>
-      <span class="brand-version">v1.0.13</span>
+      <span class="brand-version">v1.0.14</span>
     </h1>
   </header>
 
@@ -47,8 +47,21 @@
     <section class="page hidden" id="page-keys" role="tabpanel" aria-labelledby="tab-keys">
       <div class="keys-hint">
         <strong>Mouse Trigger:</strong> Click a trigger pill (like <strong>Shift+Click</strong>), hold <strong>Ctrl / Alt / Shift / letter / number</strong> and click it again to rebind.<br>
-        <strong>Panel Hotkey:</strong> Click a key button on the right to bind a keyboard shortcut. Press <strong>Esc</strong> to cancel.
+        <strong>Hotkey:</strong> Click a key button on the right to bind or change any keyboard shortcut. Press <strong>Esc</strong> to cancel.
       </div>
+      <div class="keys-toolbar">
+        <input type="text" id="keys-search" class="keys-search" placeholder="Filter or organize shortcuts..." autocomplete="off" spellcheck="false" aria-label="Filter shortcuts">
+        <div class="choice keys-filter" role="radiogroup" aria-label="Shortcut filter" id="keys-filter">
+          <button type="button" role="radio" data-value="all" aria-checked="true">All</button>
+          <button type="button" role="radio" data-value="assigned">Assigned</button>
+          <button type="button" role="radio" data-value="search">openSearch</button>
+        </div>
+      </div>
+
+      <h2 class="section-title first" id="opensearch-keys-title">openSearch</h2>
+      <div class="group" id="opensearch-keys-list"></div>
+
+      <h2 class="section-title" id="tools-keys-title">Tools &amp; Click Triggers</h2>
       <div class="keys-cols" aria-hidden="true">
         <span>Tool / Action</span>
         <span class="keys-cols-right">
@@ -123,6 +136,19 @@
         </div>
       </div>
       <p class="note">Flashes a button green when its action works, red when it doesn't.</p>
+
+      <h2 class="section-title">openSearch</h2>
+      <div class="group">
+        <div class="row">
+          <span class="label">Enable openSearch</span>
+          <button type="button" class="switch" role="switch" id="opt-searchEnabled" aria-checked="true" aria-label="Enable openSearch"></button>
+        </div>
+        <div class="row" id="opt-searchEffectsRow">
+          <span class="label">Search Effects &amp; Presets</span>
+          <button type="button" class="switch" role="switch" id="opt-searchEffectsEnabled" aria-checked="true" aria-label="Search Effects and Presets"></button>
+        </div>
+      </div>
+      <p class="note">Spotlight search inside Premiere for tools, video/audio effects, transitions &amp; .prfpset presets. Set its popup shortcut in Shortcuts.</p>
 
       <h2 class="section-title">Adjustment Layer</h2>
       <div class="group">
@@ -217,7 +243,7 @@
           <button type="button" class="switch" role="switch" id="opt-checkUpdates" aria-checked="true" aria-label="Check for updates on launch"></button>
         </div>
         <div class="row">
-          <span class="label" id="opt-updateStatus">openClick v1.0.13</span>
+          <span class="label" id="opt-updateStatus">openClick v1.0.14</span>
           <button type="button" class="pill" id="opt-checkNow">Check Now</button>
         </div>
       </div>
