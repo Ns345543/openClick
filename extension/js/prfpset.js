@@ -9,39 +9,85 @@
     throw new Error("require unavailable");
   }
 
-  function findPrfpsetFiles() {
+  function collectPrfpsetsInDir(dirPath, outList, seenMap, versionLabel) {
+    try {
+      var fs = modRequire("fs");
+      var path = modRequire("path");
+      if (!dirPath || !fs.existsSync(dirPath)) return;
+      var mainPreset = path.join(dirPath, "Effect Presets and Custom Items.prfpset");
+      if (fs.existsSync(mainPreset) && !seenMap[mainPreset.toLowerCase()]) {
+        seenMap[mainPreset.toLowerCase()] = true;
+        outList.push({ version: versionLabel || "", path: mainPreset, isMain: true });
+      }
+      var entries = fs.readdirSync(dirPath);
+      for (var i = 0; i < entries.length; i++) {
+        var fp = path.join(dirPath, entries[i]);
+        if (/\.prfpset$/i.test(entries[i]) && !seenMap[fp.toLowerCase()]) {
+          try {
+            if (fs.statSync(fp).isFile()) {
+              seenMap[fp.toLowerCase()] = true;
+              outList.push({ version: versionLabel || "", path: fp, isMain: false });
+            }
+          } catch (eS) {}
+        }
+      }
+    } catch (e) {}
+  }
+
+  function findPrfpsetFiles(opts) {
     var files = [];
     try {
       var fs = modRequire("fs");
       var path = modRequire("path");
       var os = modRequire("os");
+      var seen = {};
+      var options = opts || {};
+
+      // 1. Active running Premiere Pro profile path (from app.getAppPrefPath) takes highest priority
+      if (options.appPrefPath) {
+        var prefClean = String(options.appPrefPath).replace(/[\\/]+$/, "");
+        collectPrfpsetsInDir(prefClean, files, seen, options.appVersion || "active");
+        collectPrfpsetsInDir(path.join(prefClean, "Presets"), files, seen, options.appVersion || "active");
+      }
+
       var home = process.env.USERPROFILE || os.homedir() || "";
+      var appData = process.env.APPDATA || "";
       var bases = [];
       if (home) {
         bases.push(path.join(home, "Documents", "Adobe", "Premiere Pro"));
+        bases.push(path.join(home, "Documents", "Adobe", "Premiere Pro (Beta)"));
         bases.push(path.join(home, "OneDrive", "Documents", "Adobe", "Premiere Pro"));
+        bases.push(path.join(home, "OneDrive", "Documents", "Adobe", "Premiere Pro (Beta)"));
       }
-      var seen = {};
+      if (appData) {
+        bases.push(path.join(appData, "Adobe", "Premiere Pro"));
+        bases.push(path.join(appData, "Adobe", "Premiere Pro (Beta)"));
+      }
+
+      var prefMajor = options.appVersion ? parseInt(String(options.appVersion), 10) : NaN;
       for (var bi = 0; bi < bases.length; bi++) {
         var base = bases[bi];
         if (!fs.existsSync(base)) continue;
         var vers = fs.readdirSync(base);
-        // Sort newest versions first (e.g. 26.0 before 25.0)
+        // Put running Premiere major version first, then sort newest versions first (27.0 > 26.0 > 25.0)
         vers.sort(function (a, b) {
-          return parseFloat(b) - parseFloat(a) || b.localeCompare(a);
+          var ma = parseInt(a, 10), mb = parseInt(b, 10);
+          if (isFinite(prefMajor)) {
+            if (ma === prefMajor && mb !== prefMajor) return -1;
+            if (mb === prefMajor && ma !== prefMajor) return 1;
+          }
+          return (parseFloat(b) || 0) - (parseFloat(a) || 0) || b.localeCompare(a);
         });
         for (var vi = 0; vi < vers.length; vi++) {
           var vdir = path.join(base, vers[vi]);
           try { if (!fs.statSync(vdir).isDirectory()) continue; } catch (eS) { continue; }
+          collectPrfpsetsInDir(vdir, files, seen, vers[vi]);
           var sub = fs.readdirSync(vdir);
           for (var si = 0; si < sub.length; si++) {
             var pdir = path.join(vdir, sub[si]);
-            if (!/^Profile-/i.test(sub[si])) continue;
             try { if (!fs.statSync(pdir).isDirectory()) continue; } catch (eS2) { continue; }
-            var mainPreset = path.join(pdir, "Effect Presets and Custom Items.prfpset");
-            if (fs.existsSync(mainPreset) && !seen[mainPreset.toLowerCase()]) {
-              seen[mainPreset.toLowerCase()] = true;
-              files.push({ version: vers[vi], path: mainPreset });
+            if (/^Profile-/i.test(sub[si]) || fs.existsSync(path.join(pdir, "Effect Presets and Custom Items.prfpset"))) {
+              collectPrfpsetsInDir(pdir, files, seen, vers[vi]);
             }
           }
         }
@@ -228,12 +274,21 @@
     }
   }
 
-  function loadAllPresets(cb) {
-    var files = findPrfpsetFiles();
+  function loadAllPresets(cb, opts) {
+    var files = findPrfpsetFiles(opts);
     if (!files.length) { cb(null, []); return; }
-    // Use the newest Premiere Pro version profile first (and avoid duplicates across versions)
-    var primary = files[0];
-    scanPrfpsetStream(primary.path, cb);
+    // Scan the highest-priority .prfpset; if empty (e.g. fresh Premiere 2027 profile), fall back to next file
+    function tryNext(idx) {
+      if (idx >= files.length) { cb(null, []); return; }
+      scanPrfpsetStream(files[idx].path, function (err, list) {
+        if (!err && Array.isArray(list) && list.length > 0) {
+          cb(null, list);
+          return;
+        }
+        tryNext(idx + 1);
+      });
+    }
+    tryNext(0);
   }
 
   // On-demand XML extractor: reads a localized window around `byteHint` (usually

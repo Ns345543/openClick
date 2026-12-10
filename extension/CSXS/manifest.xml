@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.openclick2" ExtensionBundleVersion="1.0.14" ExtensionBundleName="openClick">
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.openclick2" ExtensionBundleVersion="1.0.15" ExtensionBundleName="openClick">
   <ExtensionList>
-    <Extension Id="com.openclick2.panel" Version="1.0.14"/>
-    <Extension Id="com.openclick2.settings" Version="1.0.14"/>
-    <Extension Id="com.openclick2.curve" Version="1.0.14"/>
+    <Extension Id="com.openclick2.panel" Version="1.0.15"/>
+    <Extension Id="com.openclick2.settings" Version="1.0.15"/>
+    <Extension Id="com.openclick2.curve" Version="1.0.15"/>
   </ExtensionList>
   <ExecutionEnvironment>
     <HostList>

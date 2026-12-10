@@ -191,7 +191,7 @@
   ];
 
   var STORAGE_KEY = "openClick.settings.v2";
-  var CURRENT_VERSION = "1.0.14";
+  var CURRENT_VERSION = "1.0.15";
   var RELEASES_API = "https://api.github.com/repos/Ns345543/openClick/releases/latest";
   var RELEASES_PAGE = "https://github.com/Ns345543/openClick/releases/latest";
 
@@ -359,6 +359,8 @@
       stepDelay: 1,
       searchEnabled: true,
       searchEffectsEnabled: true,
+      searchAnimate: true,
+      searchFollowCursor: true,
       checkUpdates: true,
       lastNotifiedRelease: "",
       availableUpdate: "",
@@ -531,6 +533,8 @@
         stepDelay: clampTenthStep(parsed.stepDelay, 0.1, 30, 1),
         searchEnabled: parsed.searchEnabled !== false,
         searchEffectsEnabled: parsed.searchEffectsEnabled !== false,
+        searchAnimate: parsed.searchAnimate !== false,
+        searchFollowCursor: parsed.searchFollowCursor !== false,
         checkUpdates: parsed.checkUpdates !== false,
         lastNotifiedRelease: typeof parsed.lastNotifiedRelease === "string" ? parsed.lastNotifiedRelease : "",
         availableUpdate: typeof parsed.availableUpdate === "string" ? parsed.availableUpdate : "",

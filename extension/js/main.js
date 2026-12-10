@@ -923,13 +923,29 @@
     syncOpenSearchProcess();
   }
 
-  var SEARCH_FX_CACHE_KEY = "openClick.search.fxCache.v1";
+  function getHostAppVersion() {
+    try {
+      if (csInterface && typeof csInterface.getHostEnvironment === "function") {
+        var env = csInterface.getHostEnvironment();
+        if (env && env.appVersion) return String(env.appVersion);
+      }
+    } catch (eV) {}
+    return "default";
+  }
+
+  function getSearchFxCacheKey(ver) {
+    return "openClick.search.fxCache.v2." + (ver || getHostAppVersion());
+  }
+
+  var SEARCH_FX_CACHE_KEY = getSearchFxCacheKey();
   var searchChild = null;
   var searchStdinOpen = false;
   var lastCatalogWritten = false;
   var cachedFxData = null;
   var cachedPresetsList = null;
   var searchFxQueryScheduled = false;
+  var fxRefreshedWithSeq = false;
+  var activePremiereOpts = { appVersion: getHostAppVersion(), appPrefPath: "" };
 
   function searchCatalogPath() {
     try {
@@ -1051,7 +1067,7 @@
   function refreshSearchCatalog(forceRescan) {
     if (!cachedFxData && !forceRescan) {
       try {
-        var rawCache = localStorage.getItem(SEARCH_FX_CACHE_KEY);
+        var rawCache = localStorage.getItem(getSearchFxCacheKey(activePremiereOpts.appVersion));
         if (rawCache) {
           var parsedC = JSON.parse(rawCache);
           if (parsedC && parsedC.data) cachedFxData = parsedC.data;
@@ -1074,16 +1090,34 @@
           cachedPresetsList = list;
           writeSearchCatalogAndReload();
         }
-      });
+      }, activePremiereOpts);
     }
 
     evalHostJson("OpenClick.listPremiereFx()", 15000, function (res) {
       if (res && res.ok && res.data) {
-        cachedFxData = res.data;
-        try {
-          localStorage.setItem(SEARCH_FX_CACHE_KEY, JSON.stringify({ ts: Date.now(), data: res.data }));
-        } catch (eLs) {}
-        writeSearchCatalogAndReload();
+        var nextVer = res.data.appVersion || activePremiereOpts.appVersion;
+        var nextPref = res.data.appPrefPath || activePremiereOpts.appPrefPath;
+        var prefChanged = nextPref && nextPref !== activePremiereOpts.appPrefPath;
+        activePremiereOpts = { appVersion: nextVer, appPrefPath: nextPref };
+
+        var hasNewFx = (Array.isArray(res.data.videoEffects) && res.data.videoEffects.length > 0) ||
+          (Array.isArray(res.data.audioEffects) && res.data.audioEffects.length > 0);
+        if (hasNewFx || !cachedFxData) {
+          cachedFxData = res.data;
+          if (hasNewFx) fxRefreshedWithSeq = true;
+          try {
+            localStorage.setItem(getSearchFxCacheKey(nextVer), JSON.stringify({ ts: Date.now(), data: res.data }));
+          } catch (eLs) {}
+          writeSearchCatalogAndReload();
+        }
+        if (prefChanged && window.OpenClickPrfpset && typeof window.OpenClickPrfpset.loadAllPresets === "function") {
+          window.OpenClickPrfpset.loadAllPresets(function (errP2, list2) {
+            if (!errP2 && Array.isArray(list2)) {
+              cachedPresetsList = list2;
+              writeSearchCatalogAndReload();
+            }
+          }, activePremiereOpts);
+        }
       }
     });
   }
@@ -1149,11 +1183,15 @@
     var combo = (currentSettings && currentSettings.shortcuts && currentSettings.shortcuts["open-search"])
       ? String(currentSettings.shortcuts["open-search"]) : "";
     var fxOn = !currentSettings || currentSettings.searchEffectsEnabled !== false;
+    var animOn = !currentSettings || currentSettings.searchAnimate !== false;
+    var cursorOn = !currentSettings || currentSettings.searchFollowCursor !== false;
 
     if (searchChild && searchStdinOpen) {
       sendSearchCmd("SET_ENABLED:" + (combo ? "1" : "0"));
       sendSearchCmd("SET_COMBO:" + combo);
       sendSearchCmd("SET_FX:" + (fxOn ? "1" : "0"));
+      sendSearchCmd("SET_ANIM:" + (animOn ? "1" : "0"));
+      sendSearchCmd("SET_CURSOR:" + (cursorOn ? "1" : "0"));
       writeSearchCatalogAndReload();
       return;
     }
@@ -1166,7 +1204,7 @@
       if (!fs.existsSync(exe)) return;
       if (!cachedFxData) {
         try {
-          var rawFxC = localStorage.getItem(SEARCH_FX_CACHE_KEY);
+          var rawFxC = localStorage.getItem(getSearchFxCacheKey(activePremiereOpts.appVersion));
           if (rawFxC) {
             var parsedFxC = JSON.parse(rawFxC);
             if (parsedFxC && parsedFxC.data) cachedFxData = parsedFxC.data;
@@ -1180,7 +1218,7 @@
             cachedPresetsList = prfList;
             writeSearchCatalogAndReload();
           }
-        });
+        }, activePremiereOpts);
       }
 
       var pidArg = (typeof process !== "undefined" && process && process.pid) ? String(process.pid) : "0";
@@ -1189,7 +1227,9 @@
         "--pid", pidArg,
         "--combo", combo,
         "--catalog", cpPath,
-        "--fx", fxOn ? "1" : "0"
+        "--fx", fxOn ? "1" : "0",
+        "--anim", animOn ? "1" : "0",
+        "--cursor", cursorOn ? "1" : "0"
       ], {
         stdio: ["pipe", "pipe", "ignore"],
         windowsHide: false
@@ -1229,6 +1269,9 @@
             evalHostJson("OpenClick.hasTimelineSelection()", 1200, function (res) {
               if (res && res.ok && res.hasSelection) {
                 sendSearchCmd("SHOW");
+                if (!fxRefreshedWithSeq || !cachedFxData || !(cachedFxData.videoEffects && cachedFxData.videoEffects.length)) {
+                  setTimeout(function () { refreshSearchCatalog(false); }, 50);
+                }
               }
             });
           } else if (line === "REFRESH") {

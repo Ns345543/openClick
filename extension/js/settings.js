@@ -620,6 +620,16 @@
     var searchFxRow = document.getElementById("opt-searchEffectsRow");
     if (searchFxRow) searchFxRow.classList.toggle("disabled", state.searchEnabled === false);
 
+    var searchAnimSw = document.getElementById("opt-searchAnimate");
+    if (searchAnimSw) searchAnimSw.setAttribute("aria-checked", state.searchAnimate !== false ? "true" : "false");
+    var searchAnimRow = document.getElementById("opt-searchAnimateRow");
+    if (searchAnimRow) searchAnimRow.classList.toggle("disabled", state.searchEnabled === false);
+
+    var searchCurSw = document.getElementById("opt-searchFollowCursor");
+    if (searchCurSw) searchCurSw.setAttribute("aria-checked", state.searchFollowCursor !== false ? "true" : "false");
+    var searchCurRow = document.getElementById("opt-searchFollowCursorRow");
+    if (searchCurRow) searchCurRow.classList.toggle("disabled", state.searchEnabled === false);
+
     var clearMotionSw = document.getElementById("opt-clearMotion");
     if (clearMotionSw) clearMotionSw.setAttribute("aria-checked", state.clearMotion ? "true" : "false");
 
@@ -698,6 +708,22 @@
   if (searchFxSw) {
     searchFxSw.addEventListener("click", function () {
       state.searchEffectsEnabled = state.searchEffectsEnabled === false;
+      commit(false);
+    });
+  }
+
+  var searchAnimSw = document.getElementById("opt-searchAnimate");
+  if (searchAnimSw) {
+    searchAnimSw.addEventListener("click", function () {
+      state.searchAnimate = state.searchAnimate === false;
+      commit(false);
+    });
+  }
+
+  var searchCurSw = document.getElementById("opt-searchFollowCursor");
+  if (searchCurSw) {
+    searchCurSw.addEventListener("click", function () {
+      state.searchFollowCursor = state.searchFollowCursor === false;
       commit(false);
     });
   }

@@ -7710,9 +7710,20 @@
 
     function escapeJsonArr(arr) {
         var parts = [];
+        var seen = {};
+        if (!arr || !arr.length) return "[]";
         for (var i = 0; i < arr.length; i++) {
-            var s = String(arr[i] || "");
-            if (s.length) parts.push("\"" + escape(s) + "\"");
+            var item = arr[i];
+            var s = "";
+            if (item && typeof item === "object") {
+                try { s = String(item.name || item.displayName || ""); } catch (eObj) { s = ""; }
+            } else {
+                s = String(item || "");
+            }
+            if (s.length && !seen[s]) {
+                seen[s] = true;
+                parts.push("\"" + escape(s) + "\"");
+            }
         }
         return "[" + parts.join(",") + "]";
     }
@@ -7725,7 +7736,17 @@
             try { if (typeof qe.project.getAudioEffectList === "function") afx = qe.project.getAudioEffectList() || []; } catch (e2) {}
             try { if (typeof qe.project.getVideoTransitionList === "function") vtr = qe.project.getVideoTransitionList() || []; } catch (e3) {}
             try { if (typeof qe.project.getAudioTransitionList === "function") atr = qe.project.getAudioTransitionList() || []; } catch (e4) {}
-            return "{\"ok\":true,\"data\":{\"videoEffects\":" + escapeJsonArr(vfx) +
+            var appVer = "";
+            try { appVer = String(app.version || ""); } catch (eVer) {}
+            var prefPath = "";
+            try {
+                if (typeof app.getAppPrefPath === "string") prefPath = app.getAppPrefPath;
+                else if (typeof app.getAppPrefPath === "function") prefPath = app.getAppPrefPath();
+                if (prefPath) prefPath = new Folder(prefPath).fsName;
+            } catch (ePref) {}
+            return "{\"ok\":true,\"data\":{\"appVersion\":\"" + escape(appVer) + "\"" +
+                ",\"appPrefPath\":\"" + escape(prefPath) + "\"" +
+                ",\"videoEffects\":" + escapeJsonArr(vfx) +
                 ",\"audioEffects\":" + escapeJsonArr(afx) +
                 ",\"videoTransitions\":" + escapeJsonArr(vtr) +
                 ",\"audioTransitions\":" + escapeJsonArr(atr) + "}}";
