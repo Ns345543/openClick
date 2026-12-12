@@ -630,6 +630,11 @@
     var searchCurRow = document.getElementById("opt-searchFollowCursorRow");
     if (searchCurRow) searchCurRow.classList.toggle("disabled", state.searchEnabled === false);
 
+    var searchThemeSw = document.getElementById("opt-searchLightTheme");
+    if (searchThemeSw) searchThemeSw.setAttribute("aria-checked", state.searchLightTheme === true ? "true" : "false");
+    var searchThemeRow = document.getElementById("opt-searchLightThemeRow");
+    if (searchThemeRow) searchThemeRow.classList.toggle("disabled", state.searchEnabled === false);
+
     var clearMotionSw = document.getElementById("opt-clearMotion");
     if (clearMotionSw) clearMotionSw.setAttribute("aria-checked", state.clearMotion ? "true" : "false");
 
@@ -727,6 +732,15 @@
       commit(false);
     });
   }
+
+  var searchThemeSw = document.getElementById("opt-searchLightTheme");
+  if (searchThemeSw) {
+    searchThemeSw.addEventListener("click", function () {
+      state.searchLightTheme = state.searchLightTheme !== true;
+      commit(false);
+    });
+  }
+
 
   function onKeysFilterChange(v) {
     keysFilterMode = v || "all";

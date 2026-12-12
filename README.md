@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/Ns345543/openClick/releases/latest">
-    <img src="https://img.shields.io/badge/version-1.0.13-2f81f7?style=flat-square" alt="Version 1.0.13">
+    <img src="https://img.shields.io/badge/version-1.0.16-2f81f7?style=flat-square" alt="Version 1.0.16">
   </a>
   <img src="https://img.shields.io/badge/Premiere%20Pro-2022%2B-9999ff?style=flat-square" alt="Premiere Pro 2022 or newer">
   <img src="https://img.shields.io/badge/CEP-9%2B-232323?style=flat-square" alt="CEP 9 or newer">
@@ -20,6 +20,8 @@
 ---
 
 ## Features
+
+- **openSearch** opens with **Ctrl+Space** when a timeline item is selected. Click outside to dismiss it or use × to clear the query. The Animation switch controls both the opening bounce and suggestion transitions.
 
 - **16 Timeline Tools** in a compact, resizable vertical or horizontal toolbar styled like Premiere Pro's native Tools panel.
 - **Modifier Shortcuts**: Every multi-mode button supports **Click**, **Shift+Click**, **Ctrl+Click**, and **Alt+Click** for faster editing without extra buttons.
@@ -32,7 +34,7 @@
 
 | Tool | Click | Modifier Clicks |
 | :--- | :--- | :--- |
-| **Adjustment Layer** | Add layer over each selected clip (or 5 s at playhead) | **Shift**: combine across selection · **Ctrl**: per selected clip (multi-cut) · **Alt**: without Transform |
+| **Adjustment Layer** | Add a layer over each selected clip, or match the clip under the playhead | **Shift**: combine across selection · **Ctrl**: per selected clip (multi-cut) · **Alt**: without Transform |
 | **Color Matte** | Pick a color and place it over selection/playhead at sequence resolution | — |
 | **New Sequence** | Create an empty sequence matching the active sequence settings | — |
 | **Staircase / Unstaircase** | Step selected clips upward track-by-track | **Shift**: video only · **Alt**: flatten down · **Shift+Alt**: flatten video only |

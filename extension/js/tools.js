@@ -5,7 +5,7 @@
     {
       id: "add-layer",
       name: "Adjustment Layer",
-      about: "Over the selection, or 5 s at the playhead",
+      about: "Over the selection, or the clip under the playhead",
       svg: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle class="line s2" cx="10" cy="10" r="8"/><path class="fill" d="M10,2 A8,8 0 0 0 10,18 Z"/></svg>',
       modes: [
         { id: "add-layer", name: "Adjustment Layer", click: "click" },
@@ -191,7 +191,7 @@
   ];
 
   var STORAGE_KEY = "openClick.settings.v2";
-  var CURRENT_VERSION = "1.0.15";
+  var CURRENT_VERSION = "1.0.16";
   var RELEASES_API = "https://api.github.com/repos/Ns345543/openClick/releases/latest";
   var RELEASES_PAGE = "https://github.com/Ns345543/openClick/releases/latest";
 
@@ -361,6 +361,7 @@
       searchEffectsEnabled: true,
       searchAnimate: true,
       searchFollowCursor: true,
+      searchLightTheme: false,
       checkUpdates: true,
       lastNotifiedRelease: "",
       availableUpdate: "",
@@ -535,6 +536,7 @@
         searchEffectsEnabled: parsed.searchEffectsEnabled !== false,
         searchAnimate: parsed.searchAnimate !== false,
         searchFollowCursor: parsed.searchFollowCursor !== false,
+        searchLightTheme: parsed.searchLightTheme === true,
         checkUpdates: parsed.checkUpdates !== false,
         lastNotifiedRelease: typeof parsed.lastNotifiedRelease === "string" ? parsed.lastNotifiedRelease : "",
         availableUpdate: typeof parsed.availableUpdate === "string" ? parsed.availableUpdate : "",

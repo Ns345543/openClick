@@ -2925,7 +2925,10 @@ function _sidebarDefaultW() {
   var row = document.querySelector('.main-row');
   var w   = row ? row.clientWidth : 0;
   if (w <= 0) return 0;
-  return Math.max(120, Math.min(Math.round(w / 2), _sidebarMaxW()));
+  // Narrow panels give the graph a little more than half: the preset column
+  // is useful at 38-40%, while the curve model strip and graph need the room.
+  var frac = w < 720 ? Math.max(0.38, 0.5 - (720 - w) * 0.00035) : 0.5;
+  return Math.max(120, Math.min(Math.round(w * frac), _sidebarMaxW()));
 }
 function _sidebarSavedW() {
   var w = parseInt(localStorage.getItem('opencurve-sidebar-width'), 10);
@@ -4392,6 +4395,15 @@ function _fxSyncUI(arg) {
   }
 }
 
+function _fxFitModelBar() {
+  var bar = document.getElementById('fx-model-bar');
+  if (!bar) return;
+  // Below this width six labels plus their icons cannot sit side by side
+  // without clipping. The buttons keep their icons and title tooltips.
+  var compact = bar.clientWidth > 0 && bar.clientWidth < 380;
+  bar.classList.toggle('is-compact', compact);
+}
+
 function _fxInit() {
   var bar = document.getElementById('fx-model-bar');
   if (bar) {
@@ -4401,6 +4413,10 @@ function _fxInit() {
         var m = btn.getAttribute('data-fx-model');
         btn.addEventListener('click', function() { _fxSelectModel(m); });
       })(btns[i]);
+    }
+    _fxFitModelBar();
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(_fxFitModelBar).observe(bar);
     }
   }
   _fxUI.lastFxActive = _fxIsActive();

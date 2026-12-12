@@ -1575,6 +1575,18 @@ input, textarea {
   flex: none;
 }
 
+/* Narrow panels: the six model names no longer fit side by side. Keep the
+   icons (each button already has a title tooltip) and drop the labels rather
+   than clipping them into unreadable fragments. */
+.fx-model-bar.is-compact .fx-model-btn {
+  gap: 0;
+  padding: 0 3px;
+}
+
+.fx-model-bar.is-compact .fx-model-btn span {
+  display: none;
+}
+
 .fx-model-btn:hover {
   background: #232323;
   color: #e4e4e4;

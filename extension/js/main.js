@@ -219,6 +219,23 @@
     return text.length > 400 ? text.slice(0, 400) + "..." : text;
   }
 
+  // Retry briefly if Premiere restores the panel before opening a sequence.
+  var prepareTimer;
+  function schedulePreparation(attempt) {
+    clearTimeout(prepareTimer);
+    prepareTimer = setTimeout(function () {
+      var cep = window.__adobe_cep__;
+      if (pending || !cep || typeof cep.evalScript !== "function") return;
+      var script = "typeof OpenClick !== 'undefined' && OpenClick.prepareLayer ? OpenClick.prepareLayer(" +
+        scriptString(donorPath()) + "," + scriptString(presetPath()) + ") : 'waiting'";
+      cep.evalScript(script, function (result) {
+        if (result === "waiting" && attempt < 4) schedulePreparation(attempt + 1);
+      });
+    }, attempt ? 2500 : 800);
+  }
+  schedulePreparation(0);
+  window.addEventListener("focus", function () { schedulePreparation(0); });
+
   function run(script, timeoutMs, fallback, activeButton) {
     if (pending) {
       return;
@@ -236,7 +253,7 @@
     var wrappedScript = [
       "(function(){",
       "try{",
-      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.58'){",
+      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.60'){",
       "$.evalFile(new File(" + scriptString(hostPath()) + "));",
       "}",
       "return " + script + ";",
@@ -532,7 +549,7 @@
     var wrappedScript = [
       "(function(){",
       "try{",
-      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.58'){",
+      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.60'){",
       "$.evalFile(new File(" + scriptString(hostPath()) + "));",
       "}",
       "return " + script + ";",
@@ -1054,12 +1071,28 @@
     } catch (eW) {}
   }
 
+  function checkSearchSelection(child, request) {
+    if (child !== searchChild || !/^[0-9]+$/.test(request)) return;
+    evalHostJson("OpenClick.hasTimelineSelection()", 1500, function (reply) {
+      if (child !== searchChild || !reply || reply.ok !== true || reply.hasSelection !== true) return;
+      sendSearchCmd("SHOW:" + request);
+      if (!fxRefreshedWithSeq || !cachedFxData || !(cachedFxData.videoEffects && cachedFxData.videoEffects.length)) {
+        setTimeout(function () { refreshSearchCatalog(false); }, 50);
+      }
+    });
+  }
+
   function sendSearchCmd(cmd) {
     if (!searchChild || !searchStdinOpen || !searchChild.stdin) return false;
     try {
+      if (!searchChild.stdin.writable) {
+        searchStdinOpen = false;
+        return false;
+      }
       searchChild.stdin.write(cmd + "\n");
       return true;
     } catch (eCmd) {
+      searchStdinOpen = false;
       return false;
     }
   }
@@ -1185,6 +1218,7 @@
     var fxOn = !currentSettings || currentSettings.searchEffectsEnabled !== false;
     var animOn = !currentSettings || currentSettings.searchAnimate !== false;
     var cursorOn = !currentSettings || currentSettings.searchFollowCursor !== false;
+    var lightTheme = !!(currentSettings && currentSettings.searchLightTheme);
 
     if (searchChild && searchStdinOpen) {
       sendSearchCmd("SET_ENABLED:" + (combo ? "1" : "0"));
@@ -1192,8 +1226,18 @@
       sendSearchCmd("SET_FX:" + (fxOn ? "1" : "0"));
       sendSearchCmd("SET_ANIM:" + (animOn ? "1" : "0"));
       sendSearchCmd("SET_CURSOR:" + (cursorOn ? "1" : "0"));
+      sendSearchCmd("SET_THEME:" + (lightTheme ? "1" : "0"));
       writeSearchCatalogAndReload();
       return;
+    }
+
+    if (searchChild) {
+      // Stale helper (stdin closed or write failed): make sure the old
+      // process is gone before spawning a fresh one.
+      var staleChild = searchChild;
+      searchChild = null;
+      searchStdinOpen = false;
+      try { staleChild.kill(); } catch (eStale) {}
     }
 
     try {
@@ -1229,13 +1273,19 @@
         "--catalog", cpPath,
         "--fx", fxOn ? "1" : "0",
         "--anim", animOn ? "1" : "0",
-        "--cursor", cursorOn ? "1" : "0"
+        "--cursor", cursorOn ? "1" : "0",
+        "--theme", lightTheme ? "1" : "0"
       ], {
         stdio: ["pipe", "pipe", "ignore"],
         windowsHide: false
       });
       searchChild = child;
       searchStdinOpen = true;
+      child.stdin.on("error", function () {
+        // EPIPE and similar async stdin failures must be swallowed here,
+        // otherwise they can crash the panel process.
+        if (searchChild === child) searchStdinOpen = false;
+      });
       var buf = "";
       child.stdout.on("data", function (chunk) {
         buf += String(chunk || "");
@@ -1265,15 +1315,8 @@
                 }
               } catch (eDisp) {}
             }
-          } else if (line === "CHECK_OPEN") {
-            evalHostJson("OpenClick.hasTimelineSelection()", 1200, function (res) {
-              if (res && res.ok && res.hasSelection) {
-                sendSearchCmd("SHOW");
-                if (!fxRefreshedWithSeq || !cachedFxData || !(cachedFxData.videoEffects && cachedFxData.videoEffects.length)) {
-                  setTimeout(function () { refreshSearchCatalog(false); }, 50);
-                }
-              }
-            });
+          } else if (line.indexOf("CHECK_OPEN:") === 0) {
+            checkSearchSelection(child, line.slice(11));
           } else if (line === "REFRESH") {
             setTimeout(function () { refreshSearchCatalog(true); }, 0);
           }
@@ -1289,6 +1332,12 @@
               syncOpenSearchProcess();
             }
           }, 800);
+        }
+      });
+      child.on("error", function () {
+        if (searchChild === child) {
+          searchChild = null;
+          searchStdinOpen = false;
         }
       });
 

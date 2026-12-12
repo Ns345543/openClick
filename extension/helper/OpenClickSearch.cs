@@ -12,6 +12,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 
 namespace OpenClickSearch
@@ -234,7 +235,7 @@ namespace OpenClickSearch
         private static string _catalogPath = "";
         private static SearchWindow _win;
         private static Application _app;
-        public static volatile IntPtr PendingPrevFg = IntPtr.Zero;
+
 
         private static bool IsDown(int vk)
         {
@@ -432,6 +433,7 @@ namespace OpenClickSearch
             bool fxOn = true;
             bool animOn = true;
             bool cursorOn = true;
+            bool lightTheme = false;
 
             for (int i = 0; i < args.Length; i++)
             {
@@ -441,6 +443,7 @@ namespace OpenClickSearch
                 else if (args[i] == "--fx" && i + 1 < args.Length) fxOn = args[++i] != "0";
                 else if (args[i] == "--anim" && i + 1 < args.Length) animOn = args[++i] != "0";
                 else if (args[i] == "--cursor" && i + 1 < args.Length) cursorOn = args[++i] != "0";
+                else if (args[i] == "--theme" && i + 1 < args.Length) lightTheme = args[++i] != "0";
             }
 
             ParseCombo(combo);
@@ -452,7 +455,7 @@ namespace OpenClickSearch
                 try { if (_win != null) _win.HideSpotlight(false); } catch { }
             };
 
-            _win = new SearchWindow(_catalogPath, fxOn, animOn, cursorOn, combo);
+            _win = new SearchWindow(_catalogPath, fxOn, animOn, cursorOn, lightTheme, combo);
 
             // Pre-warm WPF surface without activating or flashing
             _win.ShowActivated = false;
@@ -480,14 +483,11 @@ namespace OpenClickSearch
                             _win.Dispatcher.BeginInvoke(new Action(() => _app.Shutdown()));
                             break;
                         }
-                        if (cmd == "SHOW")
+                        if (cmd.StartsWith("SHOW:"))
                         {
-                            _win.Dispatcher.BeginInvoke(new Action(() =>
-                            {
-                                IntPtr fg = PendingPrevFg != IntPtr.Zero ? PendingPrevFg : GetForegroundWindow();
-                                PendingPrevFg = IntPtr.Zero;
-                                _win.ShowSpotlight(fg);
-                            }));
+                            int request;
+                            if (int.TryParse(cmd.Substring(5), out request))
+                                _win.Dispatcher.BeginInvoke(new Action(() => _win.ShowIfCurrent(request)));
                         }
                         else if (cmd == "HIDE")
                         {
@@ -515,6 +515,11 @@ namespace OpenClickSearch
                         {
                             bool on = cmd.Substring(11).Trim() != "0";
                             _win.Dispatcher.BeginInvoke(new Action(() => _win.SetFollowCursor(on)));
+                        }
+                        else if (cmd.StartsWith("SET_THEME:"))
+                        {
+                            bool light = cmd.Substring(10).Trim() != "0";
+                            _win.Dispatcher.BeginInvoke(new Action(() => _win.SetTheme(light)));
                         }
                         else if (cmd.StartsWith("SET_COMBO:"))
                         {
@@ -565,13 +570,18 @@ namespace OpenClickSearch
     {
         private const int MAX_SLOTS = 3;
         private const double BASE_BAR_H = 46;
+        private const double WINDOW_WIDTH = 440;
         private const double CHIPS_H = 28;
         private const double ROW_H = 38;
         private const double FOOTER_H = 24;
-        private const double OUTER_PAD = 4;
+        // Transparent margin around the card. It leaves room for the drop
+        // shadow so the window edge never clips it.
+        private const double OUTER_PAD = 12;
 
         private sealed class RowSlot
         {
+            public CatalogItem Displayed;
+            public readonly TranslateTransform Slide = new TranslateTransform();
             public Border Root;
             public Border BadgeBox;
             public TextBlock BadgeText;
@@ -584,6 +594,7 @@ namespace OpenClickSearch
 
         private readonly Border _outerFrame;
         private readonly ScaleTransform _openScale = new ScaleTransform(1.0, 1.0);
+        private readonly TranslateTransform _openTranslate = new TranslateTransform(0, 0);
         private readonly TextBox _input;
         private readonly TextBlock _placeholder;
         private readonly Border _resultsWrap;
@@ -593,6 +604,14 @@ namespace OpenClickSearch
         private readonly TextBlock _emptyMsg;
         private readonly Border _footBar;
         private readonly TextBlock _shortcutLbl;
+        private readonly DropShadowEffect _shadow = new DropShadowEffect
+        {
+            BlurRadius = 10,
+            ShadowDepth = 3,
+            Direction = 270,
+            Opacity = 0.42,
+            Color = Colors.Black
+        };
         private readonly RowSlot[] _slots = new RowSlot[MAX_SLOTS];
         private readonly Dictionary<string, Border> _chips = new Dictionary<string, Border>();
 
@@ -603,6 +622,7 @@ namespace OpenClickSearch
         private bool _fxEnabled;
         private bool _animateOpen = true;
         private bool _followCursor = true;
+        private bool _lightTheme;
         private string _activeFilter = "all";
         private int _selectedIdx = 0;
         private int _scrollOffset = 0;
@@ -620,50 +640,130 @@ namespace OpenClickSearch
         private double _lastClipH = -1;
         private readonly System.Windows.Threading.DispatcherTimer _fgWatchTimer;
 
-        private static readonly Brush BgDark = Freeze(new SolidColorBrush(Color.FromRgb(22, 22, 24)));
-        private static readonly Brush SurfaceDark = Freeze(new SolidColorBrush(Color.FromRgb(30, 30, 34)));
-        private static readonly Brush BorderSubtle = Freeze(new SolidColorBrush(Color.FromRgb(42, 42, 48)));
-        private static readonly Brush DividerBrush = Freeze(new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)));
-        private static readonly Brush TextPrimary = Freeze(new SolidColorBrush(Color.FromRgb(242, 242, 244)));
-        private static readonly Brush TextMuted = Freeze(new SolidColorBrush(Color.FromRgb(146, 146, 154)));
-        private static readonly Brush TextFaint = Freeze(new SolidColorBrush(Color.FromRgb(102, 102, 110)));
-        private static readonly Brush AccentBrush = Freeze(new SolidColorBrush(Color.FromRgb(255, 90, 31)));
-        private static readonly Brush HighlightBrush = Freeze(new SolidColorBrush(Color.FromRgb(255, 177, 138)));
-        private static readonly Brush RowSelBg = Freeze(new SolidColorBrush(Color.FromRgb(42, 51, 66)));
-        private static readonly Brush RowHoverBg = Freeze(new SolidColorBrush(Color.FromRgb(34, 36, 42)));
-        private static readonly Brush FxOnBg = Freeze(new SolidColorBrush(Color.FromArgb(42, 61, 220, 132)));
-        private static readonly Brush FxOnBorder = Freeze(new SolidColorBrush(Color.FromArgb(115, 61, 220, 132)));
-        private static readonly Brush FxOnText = Freeze(new SolidColorBrush(Color.FromRgb(125, 240, 175)));
-        private static readonly Brush FxOnDot = Freeze(new SolidColorBrush(Color.FromRgb(61, 220, 132)));
-        private static readonly Brush FxOffBg = Freeze(new SolidColorBrush(Color.FromArgb(16, 255, 255, 255)));
-        private static readonly Brush FxOffBorder = Freeze(new SolidColorBrush(Color.FromArgb(32, 255, 255, 255)));
-        private static readonly Brush ChipSelBg = Freeze(new SolidColorBrush(Color.FromArgb(40, 255, 90, 31)));
-        private static readonly Brush ChipSelBorder = Freeze(new SolidColorBrush(Color.FromArgb(115, 255, 90, 31)));
+        // Brushes are mutable on purpose: switching theme only changes their
+        // colors, so every control already pointing at them updates in place.
+        private readonly SolidColorBrush BgDark = new SolidColorBrush();
+        private readonly SolidColorBrush SurfaceDark = new SolidColorBrush();
+        private readonly SolidColorBrush DividerBrush = new SolidColorBrush();
+        private readonly SolidColorBrush TextPrimary = new SolidColorBrush();
+        private readonly SolidColorBrush TextMuted = new SolidColorBrush();
+        private readonly SolidColorBrush TextFaint = new SolidColorBrush();
+        private readonly SolidColorBrush AccentBrush = new SolidColorBrush();
+        private readonly SolidColorBrush HighlightBrush = new SolidColorBrush();
+        private readonly SolidColorBrush RowSelBg = new SolidColorBrush();
+        private readonly SolidColorBrush RowHoverBg = new SolidColorBrush();
+        private readonly SolidColorBrush FxOnBg = new SolidColorBrush();
+        private readonly SolidColorBrush FxOnBorder = new SolidColorBrush();
+        private readonly SolidColorBrush FxOnText = new SolidColorBrush();
+        private readonly SolidColorBrush FxOnDot = new SolidColorBrush();
+        private readonly SolidColorBrush FxOffBg = new SolidColorBrush();
+        private readonly SolidColorBrush FxOffBorder = new SolidColorBrush();
+        private readonly SolidColorBrush ChipSelBg = new SolidColorBrush();
+        private readonly SolidColorBrush ChipSelBorder = new SolidColorBrush();
+        private readonly SolidColorBrush FootBg = new SolidColorBrush();
 
-        private static readonly Brush PresetBg = Freeze(new SolidColorBrush(Color.FromArgb(42, 168, 121, 224)));
-        private static readonly Brush PresetFg = Freeze(new SolidColorBrush(Color.FromRgb(202, 164, 245)));
-        private static readonly Brush EffectBg = Freeze(new SolidColorBrush(Color.FromArgb(38, 74, 158, 255)));
-        private static readonly Brush EffectFg = Freeze(new SolidColorBrush(Color.FromRgb(123, 185, 255)));
-        private static readonly Brush TransBg = Freeze(new SolidColorBrush(Color.FromArgb(38, 47, 194, 154)));
-        private static readonly Brush TransFg = Freeze(new SolidColorBrush(Color.FromRgb(90, 216, 181)));
-        private static readonly Brush ToolBg = Freeze(new SolidColorBrush(Color.FromArgb(40, 255, 90, 31)));
-        private static readonly Brush ToolFg = Freeze(new SolidColorBrush(Color.FromRgb(255, 142, 98)));
+        private readonly SolidColorBrush PresetBg = new SolidColorBrush();
+        private readonly SolidColorBrush PresetFg = new SolidColorBrush();
+        private readonly SolidColorBrush EffectBg = new SolidColorBrush();
+        private readonly SolidColorBrush EffectFg = new SolidColorBrush();
+        private readonly SolidColorBrush TransBg = new SolidColorBrush();
+        private readonly SolidColorBrush TransFg = new SolidColorBrush();
+        private readonly SolidColorBrush ToolBg = new SolidColorBrush();
+        private readonly SolidColorBrush ToolFg = new SolidColorBrush();
 
-        private static readonly BackEase OpenBounceEase = Freeze(new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.36 });
+        // A short, overshoot-free ease reads as a smooth lift instead of a bounce.
+        private static readonly QuarticEase OpenScaleEase = Freeze(new QuarticEase { EasingMode = EasingMode.EaseOut });
         private static readonly QuadraticEase OpenFadeEase = Freeze(new QuadraticEase { EasingMode = EasingMode.EaseOut });
 
         private static T Freeze<T>(T f) where T : Freezable { if (f.CanFreeze) f.Freeze(); return f; }
 
-        public SearchWindow(string catalogPath, bool fxEnabled, bool animateOpen, bool followCursor, string comboLabel)
+        private void ApplyTheme(bool light) {
+            _lightTheme = light;
+            if (light) {
+                // Soft layered grays instead of a glare-white card. The search
+                // bar is a step darker than the card so the input reads as a
+                // bar, not as more empty background.
+                SetColor(BgDark, 245, 245, 247);
+                SetColor(SurfaceDark, 239, 242, 248);
+                SetColor(DividerBrush, 20, 0, 0, 0);
+                SetColor(TextPrimary, 30, 30, 35);
+                SetColor(TextMuted, 92, 92, 102);
+                SetColor(TextFaint, 133, 133, 143);
+                SetColor(AccentBrush, 214, 66, 9);
+                SetColor(HighlightBrush, 178, 51, 8);
+                SetColor(RowSelBg, 226, 234, 246);
+                SetColor(RowHoverBg, 236, 237, 241);
+                SetColor(FxOnBg, 24, 22, 163, 74);
+                SetColor(FxOnBorder, 90, 22, 163, 74);
+                SetColor(FxOnText, 21, 128, 61);
+                SetColor(FxOnDot, 22, 163, 74);
+                SetColor(FxOffBg, 12, 0, 0, 0);
+                SetColor(FxOffBorder, 34, 0, 0, 0);
+                SetColor(ChipSelBg, 24, 214, 66, 9);
+                SetColor(ChipSelBorder, 96, 214, 66, 9);
+                SetColor(FootBg, 238, 239, 243);
+                SetColor(PresetBg, 24, 124, 58, 237);
+                SetColor(PresetFg, 109, 40, 217);
+                SetColor(EffectBg, 20, 37, 99, 235);
+                SetColor(EffectFg, 29, 78, 216);
+                SetColor(TransBg, 20, 13, 148, 136);
+                SetColor(TransFg, 15, 118, 110);
+                SetColor(ToolBg, 24, 214, 66, 9);
+                SetColor(ToolFg, 178, 51, 8);
+                _shadow.Opacity = 0.24;
+                _shadow.ShadowDepth = 2;
+            } else {
+                SetColor(BgDark, 30, 30, 30);
+                SetColor(SurfaceDark, 24, 24, 24);
+                SetColor(DividerBrush, 24, 255, 255, 255);
+                SetColor(TextPrimary, 242, 242, 244);
+                SetColor(TextMuted, 184, 191, 205);
+                SetColor(TextFaint, 150, 150, 150);
+                SetColor(AccentBrush, 255, 90, 31);
+                SetColor(HighlightBrush, 255, 177, 138);
+                SetColor(RowSelBg, 42, 51, 66);
+                SetColor(RowHoverBg, 34, 36, 42);
+                SetColor(FxOnBg, 42, 61, 220, 132);
+                SetColor(FxOnBorder, 115, 61, 220, 132);
+                SetColor(FxOnText, 125, 240, 175);
+                SetColor(FxOnDot, 61, 220, 132);
+                SetColor(FxOffBg, 16, 255, 255, 255);
+                SetColor(FxOffBorder, 32, 255, 255, 255);
+                SetColor(ChipSelBg, 40, 255, 90, 31);
+                SetColor(ChipSelBorder, 115, 255, 90, 31);
+                SetColor(FootBg, 27, 27, 27);
+                SetColor(PresetBg, 42, 168, 121, 224);
+                SetColor(PresetFg, 202, 164, 245);
+                SetColor(EffectBg, 38, 74, 158, 255);
+                SetColor(EffectFg, 123, 185, 255);
+                SetColor(TransBg, 38, 47, 194, 154);
+                SetColor(TransFg, 90, 216, 181);
+                SetColor(ToolBg, 40, 255, 90, 31);
+                SetColor(ToolFg, 255, 142, 98);
+                _shadow.Opacity = 0.42;
+                _shadow.ShadowDepth = 3;
+            }
+        }
+
+        private static void SetColor(SolidColorBrush brush, byte r, byte g, byte b) {
+            brush.Color = Color.FromRgb(r, g, b);
+        }
+
+        private static void SetColor(SolidColorBrush brush, byte a, byte r, byte g, byte b) {
+            brush.Color = Color.FromArgb(a, r, g, b);
+        }
+
+        public SearchWindow(string catalogPath, bool fxEnabled, bool animateOpen, bool followCursor, bool lightTheme, string comboLabel)
         {
             _fxEnabled = fxEnabled;
             _animateOpen = animateOpen;
             _followCursor = followCursor;
+            ApplyTheme(lightTheme);
 
             Title = "openSearch";
             WindowStartupLocation = WindowStartupLocation.Manual;
-            Width = 440;
-            Height = BASE_BAR_H + OUTER_PAD * 2 + 2;
+            Width = WINDOW_WIDTH;
+            Height = BASE_BAR_H + OUTER_PAD * 2;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;
@@ -673,17 +773,22 @@ namespace OpenClickSearch
             UseLayoutRounding = true;
             SnapsToDevicePixels = true;
 
-            // Clean rounded card WITHOUT slow CPU DropShadowEffect blur or bright white edge seams
+            // Rounded card with a soft drop shadow drawn in the transparent
+            // window margin (OUTER_PAD keeps the blur inside the window).
+            TransformGroup openTransform = new TransformGroup();
+            openTransform.Children.Add(_openScale);
+            openTransform.Children.Add(_openTranslate);
             _outerFrame = new Border
             {
                 Margin = new Thickness(OUTER_PAD),
-                CornerRadius = new CornerRadius(16),
+                CornerRadius = new CornerRadius(4),
                 Background = BgDark,
-                BorderBrush = BorderSubtle,
+                BorderBrush = new SolidColorBrush(Color.FromArgb(195, 255, 255, 255)),
                 BorderThickness = new Thickness(1),
                 ClipToBounds = true,
                 RenderTransformOrigin = new Point(0.5, 0.5),
-                RenderTransform = _openScale
+                RenderTransform = openTransform,
+                Effect = _shadow
             };
             Border outerFrame = _outerFrame;
 
@@ -695,19 +800,16 @@ namespace OpenClickSearch
                 {
                     _lastClipW = e.NewSize.Width;
                     _lastClipH = e.NewSize.Height;
-                    var clip = new RectangleGeometry(new Rect(0, 0, _lastClipW, _lastClipH), 15, 15);
-                    if (clip.CanFreeze) clip.Freeze();
-                    root.Clip = clip;
+                    UpdateCorners(root);
                 }
             };
 
             // ── Top Search Input Row ──
             Border topRow = new Border
             {
-                Height = BASE_BAR_H,
-                CornerRadius = new CornerRadius(15, 15, 0, 0),
+                Height = BASE_BAR_H - 2,
                 Background = SurfaceDark,
-                Padding = new Thickness(14, 0, 10, 0)
+                Padding = new Thickness(14, 0, 9, 0)
             };
 
             Grid barGrid = new Grid();
@@ -718,14 +820,14 @@ namespace OpenClickSearch
             System.Windows.Shapes.Path mag = new System.Windows.Shapes.Path
             {
                 Data = Geometry.Parse("M 11.5 6.5 A 5 5 0 1 1 1.5 6.5 A 5 5 0 1 1 11.5 6.5 M 10.2 10.2 L 14.5 14.5"),
-                Stroke = TextMuted,
-                StrokeThickness = 1.7,
+                Stroke = TextPrimary,
+                StrokeThickness = 1.9,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
                 Width = 16,
                 Height = 16,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 1, 10, 0)
+                Margin = new Thickness(0, 0, 11, 0)
             };
             Grid.SetColumn(mag, 0);
             barGrid.Children.Add(mag);
@@ -733,20 +835,28 @@ namespace OpenClickSearch
             Grid inputBoxWrap = new Grid { VerticalAlignment = VerticalAlignment.Center };
             _placeholder = new TextBlock
             {
-                Text = "Search tools, effects, presets...",
+                Text = "Fx",
                 Foreground = TextFaint,
-                FontSize = 13.5,
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             };
+            // Keep Windows focus and hover chrome out of the themed search row.
+            var editor = new FrameworkElementFactory(typeof(ScrollViewer), "PART_ContentHost");
+            editor.SetValue(Control.BackgroundProperty, Brushes.Transparent);
+            editor.SetValue(UIElement.FocusableProperty, false);
             _input = new TextBox
             {
+                Template = new ControlTemplate(typeof(TextBox)) { VisualTree = editor },
+                FocusVisualStyle = null,
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
                 Foreground = TextPrimary,
-                CaretBrush = AccentBrush,
-                SelectionBrush = RowSelBg,
-                FontSize = 14.5,
+                CaretBrush = TextPrimary,
+                SelectionBrush = AccentBrush,
+                SelectionOpacity = 0.35,
+                FontSize = 14,
                 FontWeight = FontWeights.Medium,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Padding = new Thickness(0)
@@ -756,7 +866,7 @@ namespace OpenClickSearch
             Grid.SetColumn(inputBoxWrap, 1);
             barGrid.Children.Add(inputBoxWrap);
 
-            Border refBtn = new Border
+            Border clearBtn = new Border
             {
                 Width = 26,
                 Height = 26,
@@ -765,27 +875,28 @@ namespace OpenClickSearch
                 Cursor = Cursors.Hand,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(6, 0, 0, 0),
-                ToolTip = "Refresh Effects & Presets"
+                Visibility = Visibility.Hidden,
+                ToolTip = "Clear search"
             };
-            TextBlock refIcon = new TextBlock
+            TextBlock clearIcon = new TextBlock
             {
-                Text = "\u21BB",
+                Text = "\u00D7",
                 Foreground = TextMuted,
-                FontSize = 14,
+                FontSize = 19,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            refBtn.Child = refIcon;
-            refBtn.MouseEnter += (s, e) => { refBtn.Background = FxOffBg; refIcon.Foreground = TextPrimary; };
-            refBtn.MouseLeave += (s, e) => { refBtn.Background = Brushes.Transparent; refIcon.Foreground = TextMuted; };
-            refBtn.MouseLeftButtonDown += (s, e) =>
+            clearBtn.Child = clearIcon;
+            clearBtn.MouseEnter += (s, e) => { clearBtn.Background = FxOffBg; clearIcon.Foreground = TextPrimary; };
+            clearBtn.MouseLeave += (s, e) => { clearBtn.Background = Brushes.Transparent; clearIcon.Foreground = TextMuted; };
+            clearBtn.MouseLeftButtonDown += (s, e) =>
             {
                 e.Handled = true;
-                Program.Emit("REFRESH");
+                _input.Clear();
                 _input.Focus();
             };
-            Grid.SetColumn(refBtn, 2);
-            barGrid.Children.Add(refBtn);
+            Grid.SetColumn(clearBtn, 2);
+            barGrid.Children.Add(clearBtn);
 
             topRow.Child = barGrid;
             root.Children.Add(topRow);
@@ -832,6 +943,7 @@ namespace OpenClickSearch
             for (int i = 0; i < MAX_SLOTS; i++)
             {
                 _slots[i] = CreateSlot(i);
+                _slots[i].Root.RenderTransform = _slots[i].Slide;
                 _rowsPanel.Children.Add(_slots[i].Root);
             }
 
@@ -851,10 +963,9 @@ namespace OpenClickSearch
             _footBar = new Border
             {
                 Height = FOOTER_H,
-                CornerRadius = new CornerRadius(0, 0, 15, 15),
                 BorderBrush = DividerBrush,
                 BorderThickness = new Thickness(0, 1, 0, 0),
-                Background = Freeze(new SolidColorBrush(Color.FromRgb(18, 18, 20))),
+                Background = FootBg,
                 Padding = new Thickness(12, 0, 12, 0)
             };
             Grid footGrid = new Grid();
@@ -888,6 +999,7 @@ namespace OpenClickSearch
             _input.TextChanged += (s, e) =>
             {
                 string txt = _input.Text ?? "";
+                clearBtn.Visibility = txt.Length > 0 ? Visibility.Visible : Visibility.Hidden;
                 _placeholder.Visibility = txt.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
                 _selectedIdx = 0;
                 _scrollOffset = 0;
@@ -913,8 +1025,9 @@ namespace OpenClickSearch
             {
                 if (Visibility != Visibility.Visible) { _fgWatchTimer.Stop(); return; }
                 if ((DateTime.UtcNow - _shownAt).TotalMilliseconds < 250) return;
-                IntPtr fg;
-                if (!Program.IsPremiereOrSelfForeground(out fg))
+                // Premiere itself can regain focus without a WPF deactivation.
+                IntPtr fg = Program.GetForegroundWindow();
+                if (fg != IntPtr.Zero && fg != _selfHwnd)
                 {
                     HideSpotlight(false);
                 }
@@ -922,10 +1035,16 @@ namespace OpenClickSearch
 
             Deactivated += (s, e) =>
             {
-                if ((DateTime.UtcNow - _shownAt).TotalMilliseconds > 220 && Visibility == Visibility.Visible)
+                if (IsVisibleFlag && Visibility == Visibility.Visible)
                 {
                     HideSpotlight(false);
                 }
+            };
+
+            // The transparent shadow is part of the window, outside the card.
+            PreviewMouseDown += (s, e) =>
+            {
+                if (!_outerFrame.IsMouseOver) HideSpotlight(false);
             };
 
             SourceInitialized += (s, e) =>
@@ -1076,6 +1195,36 @@ namespace OpenClickSearch
         public void SetAnimateOpen(bool enabled)
         {
             _animateOpen = enabled;
+            if (enabled) return;
+            foreach (RowSlot slot in _slots) StopSuggestion(slot);
+            _openScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            _openScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            _openTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+            _outerFrame.BeginAnimation(OpacityProperty, null);
+            _openScale.ScaleX = _openScale.ScaleY = 1;
+            _openTranslate.Y = 0;
+            _outerFrame.Opacity = 1;
+        }
+
+        private void UpdateCorners(UIElement root)
+        {
+            const double radius = 4;
+            _outerFrame.CornerRadius = new CornerRadius(radius);
+            if (_lastClipW <= 0 || _lastClipH <= 0)
+            {
+                root.Clip = null;
+                return;
+            }
+            var clip = new RectangleGeometry(new Rect(0, 0, _lastClipW, _lastClipH), radius - 1, radius - 1);
+            clip.Freeze();
+            root.Clip = clip;
+        }
+
+
+        public void SetTheme(bool light)
+        {
+            if (_lightTheme == light) return;
+            ApplyTheme(light);
         }
 
         public void SetFollowCursor(bool enabled)
@@ -1192,17 +1341,31 @@ namespace OpenClickSearch
             try { return Convert.ToInt64(v); } catch { return 0; }
         }
 
-        public void ToggleFromHotkey(IntPtr prevForeground)
+        private int _openRequest;
+        private IntPtr _pendingForeground;
+
+        public void ShowIfCurrent(int request)
         {
-            if (Visibility == Visibility.Visible) HideSpotlight(true);
-            else
-            {
-                Program.PendingPrevFg = prevForeground;
-                Program.Emit("CHECK_OPEN");
-            }
+            if (request != _openRequest || _pendingForeground == IntPtr.Zero) return;
+            IntPtr previous = _pendingForeground;
+            _pendingForeground = IntPtr.Zero;
+            if (Program.HotkeyEnabled && Program.GetForegroundWindow() == previous)
+                ShowSpotlight(previous);
         }
 
-        public void ShowSpotlight(IntPtr prevForeground)
+        public void ToggleFromHotkey(IntPtr prevForeground)
+        {
+            if (Visibility == Visibility.Visible)
+            {
+                HideSpotlight(true);
+                return;
+            }
+
+            _pendingForeground = prevForeground;
+            Program.Emit("CHECK_OPEN:" + (++_openRequest));
+        }
+
+        private void ShowSpotlight(IntPtr prevForeground)
         {
             if (_selfHwnd == IntPtr.Zero) _selfHwnd = new WindowInteropHelper(this).Handle;
             if (prevForeground != IntPtr.Zero && prevForeground != _selfHwnd) _restoreHwnd = prevForeground;
@@ -1221,7 +1384,7 @@ namespace OpenClickSearch
 
                 double curX = cur.X / dpiX;
                 double curY = cur.Y / dpiY;
-                double compactH = BASE_BAR_H + OUTER_PAD * 2 + 2;
+                double compactH = BASE_BAR_H + OUTER_PAD * 2;
 
                 double targetLeft, targetTop;
                 if (_followCursor)
@@ -1252,22 +1415,22 @@ namespace OpenClickSearch
             _placeholder.Visibility = Visibility.Visible;
             CollapseResults();
 
+            _openScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            _openScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            _openTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+            _outerFrame.BeginAnimation(OpacityProperty, null);
             if (_animateOpen)
             {
-                _openScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                _openScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                _outerFrame.BeginAnimation(OpacityProperty, null);
-                _openScale.ScaleX = 0.90;
-                _openScale.ScaleY = 0.90;
+                _openScale.ScaleX = 0.97;
+                _openScale.ScaleY = 0.97;
+                _openTranslate.Y = 4;
                 _outerFrame.Opacity = 0;
             }
             else
             {
-                _openScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                _openScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                _outerFrame.BeginAnimation(OpacityProperty, null);
                 _openScale.ScaleX = 1.0;
                 _openScale.ScaleY = 1.0;
+                _openTranslate.Y = 0;
                 _outerFrame.Opacity = 1.0;
             }
 
@@ -1278,14 +1441,18 @@ namespace OpenClickSearch
 
             if (_animateOpen)
             {
-                var sx = new DoubleAnimation(0.93, 1.0, TimeSpan.FromMilliseconds(170)) { EasingFunction = OpenBounceEase };
-                var sy = new DoubleAnimation(0.93, 1.0, TimeSpan.FromMilliseconds(170)) { EasingFunction = OpenBounceEase };
-                var op = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(90)) { EasingFunction = OpenFadeEase };
+                var duration = TimeSpan.FromMilliseconds(165);
+                var sx = new DoubleAnimation(0.97, 1.0, duration) { EasingFunction = OpenScaleEase };
+                var sy = new DoubleAnimation(0.97, 1.0, duration) { EasingFunction = OpenScaleEase };
+                var ty = new DoubleAnimation(4.0, 0.0, duration) { EasingFunction = OpenScaleEase };
+                var op = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(110)) { EasingFunction = OpenFadeEase };
                 Timeline.SetDesiredFrameRate(sx, 60);
                 Timeline.SetDesiredFrameRate(sy, 60);
+                Timeline.SetDesiredFrameRate(ty, 60);
                 Timeline.SetDesiredFrameRate(op, 60);
                 _openScale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
                 _openScale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
+                _openTranslate.BeginAnimation(TranslateTransform.YProperty, ty);
                 _outerFrame.BeginAnimation(OpacityProperty, op);
             }
             if (_selfHwnd == IntPtr.Zero) _selfHwnd = new WindowInteropHelper(this).Handle;
@@ -1309,6 +1476,7 @@ namespace OpenClickSearch
 
         public void HideSpotlight(bool restoreFocus)
         {
+            _pendingForeground = IntPtr.Zero;
             _fgWatchTimer.Stop();
             IsVisibleFlag = false;
             if (_selfHwnd != IntPtr.Zero) Program.SetOwnerHwnd(_selfHwnd, IntPtr.Zero);
@@ -1341,7 +1509,7 @@ namespace OpenClickSearch
                 _slots[i].Root.Visibility = Visibility.Collapsed;
             }
             _emptyMsg.Visibility = Visibility.Collapsed;
-            ApplyDynamicHeightAndClamp(BASE_BAR_H + OUTER_PAD * 2 + 2);
+            ApplyDynamicHeightAndClamp(BASE_BAR_H + OUTER_PAD * 2);
         }
 
         // Focused, high-precision scorer: ZERO noisy scattered single-char matches
@@ -1434,7 +1602,7 @@ namespace OpenClickSearch
                 }
                 _emptyMsg.Text = "No matches for \"" + q + "\"" + (!_fxEnabled ? "  (Effects & Presets is off)" : "");
                 _emptyMsg.Visibility = Visibility.Visible;
-                ApplyDynamicHeightAndClamp(BASE_BAR_H + CHIPS_H + ROW_H + FOOTER_H + OUTER_PAD * 2 + 12);
+                ApplyDynamicHeightAndClamp(BASE_BAR_H + CHIPS_H + ROW_H + FOOTER_H + OUTER_PAD * 2 + 10);
                 return;
             }
 
@@ -1444,8 +1612,8 @@ namespace OpenClickSearch
             if (_scrollOffset > Math.Max(0, _matches.Count - MAX_SLOTS)) _scrollOffset = Math.Max(0, _matches.Count - MAX_SLOTS);
 
             int visCount = Math.Min(MAX_SLOTS, _matches.Count);
-            ApplyDynamicHeightAndClamp(BASE_BAR_H + CHIPS_H + visCount * (ROW_H + 2) + FOOTER_H + OUTER_PAD * 2 + 10);
-            PaintSlots();
+            ApplyDynamicHeightAndClamp(BASE_BAR_H + CHIPS_H + visCount * (ROW_H + 2) + FOOTER_H + OUTER_PAD * 2 + 8);
+            PaintSlots(true);
         }
 
         private void UpdateCountLabel()
@@ -1462,7 +1630,24 @@ namespace OpenClickSearch
             }
         }
 
-        private void PaintSlots()
+        private static void StopSuggestion(RowSlot slot)
+        {
+            slot.Root.BeginAnimation(OpacityProperty, null);
+            slot.Slide.BeginAnimation(TranslateTransform.YProperty, null);
+        }
+
+        private static void RevealSuggestion(RowSlot slot)
+        {
+            var duration = TimeSpan.FromMilliseconds(125);
+            var fade = new DoubleAnimation(0.45, 1, duration)
+                { EasingFunction = OpenFadeEase, FillBehavior = FillBehavior.Stop };
+            var slide = new DoubleAnimation(4, 0, duration)
+                { EasingFunction = OpenFadeEase, FillBehavior = FillBehavior.Stop };
+            slot.Root.BeginAnimation(OpacityProperty, fade);
+            slot.Slide.BeginAnimation(TranslateTransform.YProperty, slide);
+        }
+
+        private void PaintSlots(bool refresh = false)
         {
             UpdateCountLabel();
             for (int i = 0; i < MAX_SLOTS; i++)
@@ -1477,6 +1662,11 @@ namespace OpenClickSearch
                 }
 
                 CatalogItem it = _matches[mIdx];
+                // Unchanged rows stay still while the query narrows.
+                bool changed = slot.Root.Visibility != Visibility.Visible || slot.Displayed != it;
+                slot.Displayed = it;
+                if (refresh && changed && _animateOpen) RevealSuggestion(slot);
+                else if (!refresh) StopSuggestion(slot);
                 slot.MatchIndex = mIdx;
                 slot.Root.Visibility = Visibility.Visible;
 
@@ -1522,7 +1712,7 @@ namespace OpenClickSearch
             }
         }
 
-        private static void SetTitleHighlightFast(TextBlock tb, string text, string qL)
+        private void SetTitleHighlightFast(TextBlock tb, string text, string qL)
         {
             tb.Inlines.Clear();
             if (string.IsNullOrEmpty(qL)) { tb.Text = text; return; }

@@ -3,6 +3,18 @@
     var DONOR_TEMPLATE_NAME = "OpenClickLayerDonor.xml";
     var DONOR_BASE_RATE_TICKS = "4233600000";
     var DONOR_BASE_UID = "3c4a394b-8896-4840-8515-391db20b5da4";
+    // Premiere matches imported objects by GUID. These are the donor's
+    // adjustment layer project item, master clip and synthetic media. They
+    // must be rewritten per frame format; otherwise a project that already
+    // holds a landscape layer reuses it for a vertical sequence.
+    var DONOR_LAYER_GUIDS = [
+        "75972842-4d2b-4414-bdee-7e9200b41cf0",
+        "a2515344-4b04-4414-9fab-a29f31169ffd",
+        "9b3663b3-a143-41c9-854a-f4e76953b4ae"
+    ];
+    // Bumped when the donor's objects change shape. Old cached handles and
+    // old donor sequences must not be reused across this change.
+    var DONOR_LAYOUT_VERSION = 2;
     var DONOR_SEQUENCE_NAME = "openClick Layer Donor";
     var MARK_EPSILON = 0.001;
     // ProjectItem color labels: 7 = Mango. Every layer is placed from the same
@@ -31,6 +43,56 @@
     function ticksOf(time) {
         if (!time) return NaN;
         return parseFloat(String(time.ticks));
+    }
+
+    // Temporary placement diagnostics: append one line per placement step to
+    // %TEMP%/openClick-placement.log so a failed click can be traced without
+    // a debugger attached to Premiere's ExtendScript engine.
+    function diagLog(text) {
+        try {
+            var file = new File(Folder.temp.fsName + "/openClick-placement.log");
+            file.encoding = "UTF-8";
+            if (file.open("a")) {
+                file.writeln(String(new Date()) + " " + text);
+                file.close();
+            }
+        } catch (eDiag) {}
+    }
+
+    function diagError(e) {
+        var name = "";
+        var line = "";
+        var message = "";
+        try { name = String(e && e.name ? e.name : ""); } catch (eName) {}
+        try { line = e && e.line ? String(e.line) : ""; } catch (eLine) {}
+        try { message = String(e && e.message ? e.message : e); } catch (eMessage) {}
+        return "name=" + name + " line=" + line + " message=" + message;
+    }
+
+    function diagClip(clip) {
+        var name = "";
+        var start = NaN;
+        var end = NaN;
+        var isLayer = false;
+        try { name = String(clip.name); } catch (eName) {}
+        try { start = ticksOf(clip.start); } catch (eStart) {}
+        try { end = ticksOf(clip.end); } catch (eEnd) {}
+        try { isLayer = clip.isAdjustmentLayer() === true; } catch (eLayer) {}
+        return "\"" + name + "\"[" + start + "," + end + "]" + (isLayer ? " ADJ" : "");
+    }
+
+    function diagTrack(track) {
+        var count = 0;
+        try { count = track.clips.numItems; } catch (eCount) { count = -1; }
+        var parts = [];
+        for (var i = 0; i < count && i < 40; i++) {
+            var clip = null;
+            try { clip = track.clips[i]; } catch (eClip) { clip = null; }
+            parts.push(i + ":" + diagClip(clip));
+        }
+        var locked = "";
+        try { locked = track.isLocked() === true ? " locked" : " unlocked"; } catch (eLocked) { locked = ""; }
+        return "count=" + count + locked + " {" + parts.join(" | ") + "}";
     }
 
     function state() {
@@ -183,6 +245,49 @@
             }
         }
         return map;
+    }
+
+    // With no clip selected, the Adjustment Layer tool follows the playhead and
+    // matches the topmost video clip under it. Adjustment layers themselves are
+    // skipped so the source clip they sit above is what gets matched.
+    function videoClipUnderPlayhead(sequence, playheadTicks) {
+        if (!isFinite(playheadTicks)) return null;
+        var trackCount = 0;
+        try { trackCount = sequence.videoTracks.numTracks; } catch (eTracks) { return null; }
+        for (var t = trackCount - 1; t >= 0; t--) {
+            var track = null;
+            try { track = sequence.videoTracks[t]; } catch (eTrack) { continue; }
+            if (!track) continue;
+
+            var count = 0;
+            try { count = track.clips.numItems; } catch (eCount) { continue; }
+            for (var c = 0; c < count; c++) {
+                var clip = null;
+                try { clip = track.clips[c]; } catch (eClip) { continue; }
+                if (!clip) continue;
+
+                var startTicks = NaN;
+                var endTicks = NaN;
+                try {
+                    startTicks = ticksOf(clip.start);
+                    endTicks = ticksOf(clip.end);
+                } catch (eTime) { continue; }
+                if (!isFinite(startTicks) || !isFinite(endTicks) || endTicks <= startTicks) continue;
+                if (!(startTicks <= playheadTicks && playheadTicks < endTicks)) continue;
+
+                var isLayer = false;
+                try { isLayer = clip.isAdjustmentLayer() === true; } catch (eLayer) { isLayer = false; }
+                if (isLayer) continue;
+
+                return {
+                    trackIndex: t,
+                    clip: clip,
+                    startTicks: startTicks,
+                    endTicks: endTicks
+                };
+            }
+        }
+        return null;
     }
 
     // project.activeSequence already belongs to this project, so scanning every
@@ -463,7 +568,7 @@
         return ids;
     }
 
-    function findImportedDonorSequence(project, existingIds) {
+    function findImportedDonorSequence(project, existingIds, expectedUid) {
         var fallback = null;
         var count = 0;
         try { count = project.sequences.numSequences; } catch (eCount) { count = 0; }
@@ -479,11 +584,11 @@
             if (!fallback) fallback = sequence;
         }
         if (fallback) return fallback;
-        for (var j = 0; j < count; j++) {
-            var existing = project.sequences[j];
-            var existingName = "";
-            try { existingName = String(existing.name); } catch (eN) { existingName = ""; }
-            if (existingName === DONOR_SEQUENCE_NAME && sequenceHasAdjustmentLayer(existing)) return existing;
+        // Re-importing the same format does not create a second sequence;
+        // match the exact UID instead of falling back to an older donor.
+        if (expectedUid) {
+            var existing = findSequenceByUid(project, expectedUid);
+            if (existing && sequenceHasAdjustmentLayer(existing)) return existing;
         }
         return null;
     }
@@ -516,6 +621,19 @@
         return ticks;
     }
 
+    // Trim points can sit between the sequence's frame boundaries (for example
+    // a 60 fps source trimmed inside a 23.976 sequence). Premiere snaps clips
+    // it is given to the sequence grid, so a layer inserted at such a time no
+    // longer matches the exact tick range it was asked to cover. Jobs are
+    // widened to whole frames here so placement can be verified exactly.
+    function snapTicks(value, frameTicks, roundUp) {
+        if (!isFinite(value) || !isFinite(frameTicks) || frameTicks <= 0) return value;
+        var frames = value / frameTicks;
+        var nearest = Math.round(frames);
+        if (Math.abs(frames - nearest) < 0.000001) return Math.round(nearest * frameTicks);
+        return Math.round((roundUp ? Math.ceil(frames) : Math.floor(frames)) * frameTicks);
+    }
+
     function sequenceFrameSize(sequence) {
         var w = 1920;
         var h = 1080;
@@ -537,10 +655,79 @@
         while (wHex.length < 4) wHex = "0" + wHex;
         var hHex = (Math.round(height || 1080) & 0xFFFF).toString(16);
         while (hHex.length < 4) hHex = "0" + hHex;
-        return "a1c0" + wHex + "-" + hHex + "-4000-8000-" + hex;
+        // The leading "a1c1" is the donor layout version. Bumping it keeps
+        // sequences imported by older builds from being treated as current.
+        return "a1c1" + wHex + "-" + hHex + "-4000-8000-" + hex;
     }
 
-    function buildDonorFile(template, rateTicks, uid, width, height) {
+    // Deterministic 32-bit hash (FNV-1a). ExtendScript has no crypto, so the
+    // per-format layer GUIDs are derived from this instead of SHA-1.
+    function donorHash32(text) {
+        var h = 0x811c9dc5;
+        for (var i = 0; i < text.length; i++) {
+            h ^= text.charCodeAt(i);
+            h = (h + (h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24)) >>> 0;
+        }
+        return h >>> 0;
+    }
+
+    function donorLayerGuids(rateTicks, width, height) {
+        var seed = "openClickLayer|" + Math.round(rateTicks) + "|" +
+            Math.round(width || 1920) + "x" + Math.round(height || 1080);
+        var guids = [];
+        for (var g = 0; g < DONOR_LAYER_GUIDS.length; g++) {
+            var parts = [];
+            for (var p = 0; p < 4; p++) {
+                var hex = donorHash32(seed + "|" + g + "|" + p).toString(16);
+                while (hex.length < 8) hex = "0" + hex;
+                parts.push(hex);
+            }
+            var variant = ((parseInt(parts[2].charAt(0), 16) & 0x3) | 0x8).toString(16);
+            guids.push(
+                parts[0] + "-" + parts[1].slice(0, 4) + "-5" + parts[1].slice(4, 7) + "-" +
+                variant + parts[2].slice(1, 4) + "-" + parts[2].slice(4) + parts[3]
+            );
+        }
+        return guids;
+    }
+
+    // Premiere projects use gzip. Stored DEFLATE blocks need no external
+    // compressor and keep the generated project readable by Premiere.
+    function gzipProject(xml) {
+        var bytes = unescape(encodeURIComponent(xml));
+        function word(n) { return String.fromCharCode(n & 255, (n >>> 8) & 255); }
+        function dword(n) { return word(n) + word(n >>> 16); }
+        var table = [], crc = -1;
+        for (var i = 0; i < 256; i++) {
+            var v = i;
+            for (var bit = 0; bit < 8; bit++) v = (v >>> 1) ^ ((v & 1) ? 0xedb88320 : 0);
+            table.push(v);
+        }
+        for (var j = 0; j < bytes.length; j++) {
+            crc = (crc >>> 8) ^ table[(crc ^ bytes.charCodeAt(j)) & 255];
+        }
+        var data = String.fromCharCode(31, 139, 8, 0, 0, 0, 0, 0, 0, 255);
+        for (var offset = 0; offset < bytes.length; offset += 65535) {
+            var block = bytes.substr(offset, 65535);
+            data += String.fromCharCode(offset + block.length === bytes.length ? 1 : 0) +
+                word(block.length) + word(~block.length) + block;
+        }
+        return data + dword(~crc) + dword(bytes.length);
+    }
+
+    // Premiere 25.x reads project schema 43. The 26.x template also
+    // omits the legacy project video/audio defaults required by 25.x.
+    function donorForPremiere25(text, width, height, ticks) {
+        return text.replace(/(<Project ObjectID="1"[^>]* Version=")45"/, function (_, prefix) { return prefix + '43"'; })
+            .replace(/(<VideoSettings ObjectID="[^"]+"[^>]* Version=")10">\s*<\/VideoSettings>/g,
+                function (_, prefix) { return prefix + '9"><FrameRate>' + ticks + '</FrameRate><FrameSize>0,0,' +
+                width + ',' + height + '</FrameSize><PixelAspectRatio>1,1</PixelAspectRatio>' +
+                '<MaximumBitDepth>false</MaximumBitDepth></VideoSettings>'; })
+            .replace(/(<AudioSettings ObjectID="[^"]+"[^>]* Version=")8">\s*<\/AudioSettings>/g,
+                function (_, prefix) { return prefix + '7"><ChannelType>1</ChannelType><FrameRate>5760000</FrameRate></AudioSettings>'; });
+    }
+
+    function buildDonorFile(template, rateTicks, uid, width, height, compressed) {
         var text = "";
         try {
             template.encoding = "UTF-8";
@@ -557,6 +744,10 @@
         var hStr = String(Math.round(height || 1080));
         text = text.split(DONOR_BASE_RATE_TICKS).join(String(Math.round(rateTicks)));
         text = text.split(DONOR_BASE_UID).join(uid);
+        var layerGuids = donorLayerGuids(rateTicks, width, height);
+        for (var g = 0; g < DONOR_LAYER_GUIDS.length; g++) {
+            text = text.split(DONOR_LAYER_GUIDS[g]).join(layerGuids[g]);
+        }
         text = text.split("<MZ.Sequence.PreviewFrameSizeWidth>1920</MZ.Sequence.PreviewFrameSizeWidth>")
                    .join("<MZ.Sequence.PreviewFrameSizeWidth>" + wStr + "</MZ.Sequence.PreviewFrameSizeWidth>");
         text = text.split("<MZ.Sequence.PreviewFrameSizeHeight>1080</MZ.Sequence.PreviewFrameSizeHeight>")
@@ -567,12 +758,16 @@
         // Try the system temp folder first, then the user's AppData folder.
         // Each folder gets a fixed name first and a unique name second, in
         // case a previous copy is still held open or is read-only.
+        if (parseInt(app.version, 10) === 25) {
+            text = donorForPremiere25(text, wStr, hStr, Math.round(rateTicks));
+        }
+        if (compressed) text = gzipProject(text);
         var folders = donorFolders();
-        var baseName = "alc-donor-" + Math.round(rateTicks) + "-" + wStr + "x" + hStr;
+        var baseName = (compressed ? "alc-gzip-" : "alc-donor-") + Math.round(rateTicks) + "-" + wStr + "x" + hStr;
         for (var f = 0; f < folders.length; f++) {
             var names = [baseName + ".prproj", baseName + "-" + (new Date().getTime()) + ".prproj"];
             for (var n = 0; n < names.length; n++) {
-                var written = writeTextFile(folders[f] + "/" + names[n], text);
+                var written = writeDonorFile(folders[f] + "/" + names[n], text, compressed);
                 if (written) return written;
             }
         }
@@ -595,11 +790,11 @@
         return list;
     }
 
-    function writeTextFile(path, text) {
+    function writeDonorFile(path, text, compressed) {
         var outFile = null;
         try {
             outFile = new File(path);
-            outFile.encoding = "UTF-8";
+            outFile.encoding = compressed ? "BINARY" : "UTF-8";
             if (!outFile.open("w")) return null;
             var ok = outFile.write(text);
             outFile.close();
@@ -627,6 +822,72 @@
         return item;
     }
 
+    // Only files and preset data are prepared before a click. Never import,
+    // touch item marks, or change the active project during preparation.
+    function preparedDonor(template, rate, uid, size) {
+        var cache = state();
+        var key = uid + "|" + app.version + "|" + template.fsName + "|" +
+            String(template.modified) + "|" + template.length;
+        var ready = cache.readyDonor;
+        if (ready && ready.key === key && ready.file.exists &&
+                ready.file.length === ready.length && String(ready.file.modified) === ready.stamp) {
+            return ready.file;
+        }
+        var file = buildDonorFile(template, rate, uid, size.width, size.height, true);
+        if (file) cache.readyDonor = { key: key, file: file, length: file.length, stamp: String(file.modified) };
+        return file;
+    }
+
+    function prepareLayer(donorHint, presetHint) {
+        try {
+            var sequence = app.project.activeSequence;
+            if (!activeSequenceReadable(sequence)) return "waiting";
+            var size = sequenceFrameSize(sequence);
+            var rate = rateTicksOf(sequence);
+            var template = resolveDonorTemplate(donorHint);
+            if (template) preparedDonor(template, rate, donorUidFor(rate, size.width, size.height), size);
+            loadPreset(presetHint);
+            return "ready";
+        } catch (e) { return "unavailable"; }
+    }
+
+    // A saved hint is only a locator. Verify the actual timeline clip and
+    // project item before using it, and never scan the entire project bin.
+    function layerHint(project, sequence, uid) {
+        if (!project.path || !sequence.sequenceID) return null;
+        var key = normalizePath(project.path) + "|" + sequence.sequenceID + "|" + uid;
+        var folder = new Folder(Folder.userData.fsName + "/openClick");
+        if (!folder.exists && !folder.create()) return null;
+        return new File(folder.fsName + "/layer-" + donorHash32(key).toString(16) + ".txt");
+    }
+
+    function rememberLayer(project, sequence, item, trackIndex, position) {
+        var file;
+        try {
+            var size = sequenceFrameSize(sequence);
+            var uid = donorUidFor(rateTicksOf(sequence), size.width, size.height);
+            file = layerHint(project, sequence, uid);
+            if (file && file.open("w")) {
+                file.write([uid, sequence.sequenceID, item.nodeId, trackIndex, position].join("|"));
+            }
+        } catch (e) {} finally { try { if (file) file.close(); } catch (ignored) {} }
+    }
+
+    function savedLayer(project, sequence, uid) {
+        var file;
+        try {
+            file = layerHint(project, sequence, uid);
+            if (!file || !file.exists || file.length > 512 || !file.open("r")) return null;
+            var fields = file.read().split("|");
+            if (fields.length !== 5 || fields[0] !== uid || fields[1] !== String(sequence.sequenceID)) return null;
+            var track = sequence.videoTracks[Number(fields[3])];
+            var clip = getClipAt(track, Number(fields[4]));
+            if (clip && clip.isAdjustmentLayer() === true && clip.projectItem &&
+                    String(clip.projectItem.nodeId) === fields[2]) return clip.projectItem;
+        } catch (e) {} finally { try { if (file) file.close(); } catch (ignored) {} }
+        return null;
+    }
+
     function acquireAdjustmentItem(project, sequence, donorHint) {
         var cache = state();
         var projectPath = normalizePath(project.path);
@@ -636,7 +897,8 @@
 
         if (cache.projectPath === projectPath &&
             String(cache.rateTicks) === String(rateTicks) &&
-            String(cache.frameSizeKey || "") === fSize.key) {
+            String(cache.frameSizeKey || "") === fSize.key &&
+            String(cache.layoutVersion || 0) === String(DONOR_LAYOUT_VERSION)) {
             // Reuse the cached item handle: walking the project tree on every
             // click is expensive once a project holds thousands of items.
             var cachedItem = cache.adjustmentItem;
@@ -667,6 +929,18 @@
             cache.adjustmentItem = null;
         }
 
+        var saved = savedLayer(project, sequence, uid);
+        if (saved) {
+            cache.projectPath = projectPath;
+            cache.rateTicks = String(rateTicks);
+            cache.frameSizeKey = fSize.key;
+            cache.layoutVersion = DONOR_LAYOUT_VERSION;
+            cache.adjustmentNodeId = String(saved.nodeId);
+            cache.adjustmentItem = saved;
+            cache.donorSequenceId = "";
+            diagLog("ACQUIRE reused saved layer");
+            return { ok: true, item: saved, importedSequenceItem: null };
+        }
         var donorSequence = findSequenceByUid(project, uid);
         if (donorSequence && !sequenceHasAdjustmentLayer(donorSequence)) {
             donorSequence = null;
@@ -678,22 +952,28 @@
             if (!template) {
                 return { ok: false, code: "DONOR_MISSING", message: "The adjustment layer source is missing. Reinstall the extension." };
             }
-            var donorFile = buildDonorFile(template, rateTicks, uid, fSize.width, fSize.height);
-            if (!donorFile) {
-                return { ok: false, code: "DONOR_IMPORT_FAILED", message: "Could not load the layer source. Reinstall the extension and retry." };
-            }
-
+            var beforeCount = project.sequences.numSequences;
             var existingIds = sequenceIdSet(project);
-            try {
-                imported = project.importSequences(donorFile.fsName, [uid]);
-            } catch (eImport) {
-                return { ok: false, code: "DONOR_IMPORT_FAILED", message: "Could not load the layer source. Reinstall the extension and retry." };
+            for (var attempt = 0; attempt < 2 && !donorSequence; attempt++) {
+                try {
+                    var donorFile = attempt === 0 ? preparedDonor(template, rateTicks, uid, fSize) :
+                        buildDonorFile(template, rateTicks, uid, fSize.width, fSize.height, false);
+                    if (!donorFile) continue;
+                    var importStart = new Date().getTime();
+                    var result = project.importSequences(donorFile.fsName, [uid]);
+                    diagLog("IMPORT ms=" + (new Date().getTime() - importStart) + " version=" + app.version + " attempt=" + attempt +
+                        " result=" + result + " sequences=" + beforeCount + "->" + project.sequences.numSequences);
+                } catch (eImport) {
+                    diagLog("IMPORT attempt=" + attempt + " " + diagError(eImport));
+                }
+                donorSequence = findImportedDonorSequence(project, existingIds, uid);
+                // Never retry after Premiere has already added a sequence.
+                if (project.sequences.numSequences > beforeCount) break;
             }
-
-            donorSequence = findImportedDonorSequence(project, existingIds);
             if (!donorSequence) {
-                return { ok: false, code: "DONOR_SEQUENCE_MISSING", message: "Could not prepare the adjustment layer. Nothing was changed." };
+                return { ok: false, code: "DONOR_IMPORT_FAILED", message: "Premiere could not import the adjustment layer source." };
             }
+            imported = !existingIds[String(donorSequence.sequenceID)];
         }
 
         var layerClip = findAdjustmentClip(donorSequence);
@@ -717,12 +997,22 @@
             return { ok: false, code: "NO_ADJUSTMENT_ITEM", message: "The layer source is unavailable. Reinstall the extension." };
         }
 
+        var diagItemName = "";
+        var diagItemNode = "";
+        try { diagItemName = String(item.name); } catch (eDiagName) {}
+        try { diagItemNode = String(item.nodeId); } catch (eDiagNode) {}
+        diagLog("ACQUIRE sequence=\"" + String(sequence.name) + "\" id=" + String(sequence.sequenceID) +
+            " rate=" + rateTicks + " size=" + fSize.key +
+            " item=\"" + diagItemName + "\" node=" + diagItemNode +
+            " imported=" + (imported ? "yes" : "no"));
+
         var sequenceItem = null;
         try { sequenceItem = donorSequence.projectItem; } catch (eSeqItem) { sequenceItem = null; }
 
         cache.projectPath = projectPath;
         cache.rateTicks = String(rateTicks);
         cache.frameSizeKey = fSize.key;
+        cache.layoutVersion = DONOR_LAYOUT_VERSION;
         cache.adjustmentNodeId = String(item.nodeId);
         cache.adjustmentItem = item;
         cache.donorSequenceId = "";
@@ -1297,6 +1587,7 @@
         }
 
         function fail(code, base) {
+            diagLog("RESULT FAIL " + code + " (" + base + ")");
             cleanupDonor(project);
             var restored = restoreInserted();
             if (!restored) return response(false, code, base + " Check the timeline.");
@@ -1331,13 +1622,26 @@
                 var playheadTicks = NaN;
                 try { playheadTicks = ticksOf(sequence.getPlayerPosition()); } catch (ePos) { playheadTicks = NaN; }
                 if (!isFinite(playheadTicks) || playheadTicks < 0) playheadTicks = 0;
-                var fiveSecTicks = Math.round(5 * TICKS_PER_SECOND);
-                jobs.push({
-                    trackIndex: -1,
-                    startTicks: playheadTicks,
-                    endTicks: playheadTicks + fiveSecTicks,
-                    durationTicks: fiveSecTicks
-                });
+
+                // Match the clip under the playhead on the active sequence. If
+                // there is no clip there, keep the existing 5-second fallback.
+                var underPlayhead = videoClipUnderPlayhead(sequence, playheadTicks);
+                if (underPlayhead) {
+                    jobs.push({
+                        trackIndex: underPlayhead.trackIndex,
+                        startTicks: underPlayhead.startTicks,
+                        endTicks: underPlayhead.endTicks,
+                        durationTicks: underPlayhead.endTicks - underPlayhead.startTicks
+                    });
+                } else {
+                    var fiveSecTicks = Math.round(5 * TICKS_PER_SECOND);
+                    jobs.push({
+                        trackIndex: -1,
+                        startTicks: playheadTicks,
+                        endTicks: playheadTicks + fiveSecTicks,
+                        durationTicks: fiveSecTicks
+                    });
+                }
             } else {
                 var videoSelection = videoItemsOf(selection);
                 var audioOnlySelection = videoSelection.length === 0 ? audioItemsOf(selection) : [];
@@ -1380,6 +1684,25 @@
                 }
             }
 
+            // Snap every job to whole sequence frames. Off-grid clip edges
+            // would otherwise make Premiere move the inserted layer and the
+            // exact-range check below would reject a correct placement.
+            var jobFrameTicks = rateTicksOf(sequence);
+            for (var q = 0; q < jobs.length; q++) {
+                var gridStart = snapTicks(jobs[q].startTicks, jobFrameTicks, false);
+                var gridEnd = snapTicks(jobs[q].endTicks, jobFrameTicks, true);
+                if (!isFinite(gridStart)) gridStart = jobs[q].startTicks;
+                if (!isFinite(gridEnd)) gridEnd = jobs[q].endTicks;
+                if (gridEnd <= gridStart) gridEnd = gridStart + Math.round(jobFrameTicks);
+                if (gridStart !== jobs[q].startTicks || gridEnd !== jobs[q].endTicks) {
+                    diagLog("SNAP range [" + jobs[q].startTicks + "," + jobs[q].endTicks +
+                        "] -> [" + gridStart + "," + gridEnd + "] frame=" + jobFrameTicks);
+                }
+                jobs[q].startTicks = gridStart;
+                jobs[q].endTicks = gridEnd;
+                jobs[q].durationTicks = gridEnd - gridStart;
+            }
+
             // Insert lower tracks first so every later search sees the layers
             // already placed and can step above them instead of overwriting.
             jobs.sort(function (a, b) {
@@ -1417,6 +1740,7 @@
 
             acquired = acquireAdjustmentItem(project, sequence, donorHint);
             if (!acquired.ok) {
+                diagLog("RESULT FAIL " + acquired.code + " (acquisition)");
                 return response(false, acquired.code, acquired.message);
             }
             var item = acquired.item;
@@ -1446,6 +1770,9 @@
 
                 var videoTrackCount = 0;
                 try { videoTrackCount = sequence.videoTracks.numTracks; } catch (eTrackCount) { videoTrackCount = 0; }
+                diagLog("JOB track=V" + (job.trackIndex + 1) + " range=[" + job.startTicks + "," + job.endTicks +
+                    "] duration=" + job.durationTicks + " tracks=" + videoTrackCount +
+                    " markIn=" + markIn + " markOut=" + markOut);
 
                 var targetTrack = null;
                 for (var targetIndex = job.trackIndex + 1; ; targetIndex++) {
@@ -1463,8 +1790,10 @@
                     var candidate = sequence.videoTracks[targetIndex];
                     if (isTrackFree(candidate, job.startTicks, job.endTicks, timeline, targetIndex)) {
                         targetTrack = candidate;
+                        diagLog("PLACE target V" + (targetIndex + 1));
                         break;
                     }
+                    diagLog("PLACE skip V" + (targetIndex + 1) + " not free");
                 }
 
                 var placedPosition = -1;
@@ -1474,22 +1803,27 @@
                         var entry = indexTrack(timeline, trackIndex);
                         var countBefore = -1;
                         try { countBefore = track.clips.numItems; } catch (eBefore) { countBefore = -1; }
+                        diagLog("PLACE try V" + (trackIndex + 1) + " range=[" + startTicks + "," + endTicks +
+                            "] countBefore=" + countBefore + " track=" + diagTrack(track));
                         var insertTime = new Time();
                         insertTime.ticks = String(startTicks);
                         try {
                             track.overwriteClip(item, insertTime);
                         } catch (eInsert) {
+                            diagLog("PLACE overwrite THREW " + diagError(eInsert) + " after=" + diagTrack(track));
                             dropTrackIndex(timeline, trackIndex);
                             return false;
                         }
                         var countAfter = -1;
                         try { countAfter = track.clips.numItems; } catch (eAfter) { countAfter = -1; }
+                        diagLog("PLACE overwrite returned countAfter=" + countAfter + " after=" + diagTrack(track));
 
                         // The range was checked empty, so a correct insert adds
                         // exactly one clip. Anything else means the timeline
                         // changed underneath us: remove only the layer we put
                         // here and fail instead of touching other clips.
                         if (countBefore < 0 || countAfter !== countBefore + 1) {
+                            diagLog("PLACE fail COUNT countBefore=" + countBefore + " countAfter=" + countAfter);
                             rollbackLayer(track, startTicks, endTicks, timeline, trackIndex);
                             return false;
                         }
@@ -1505,7 +1839,10 @@
                         if (layer) {
                             try { isLayer = layer.isAdjustmentLayer() === true; } catch (eLayer) { isLayer = false; }
                         }
+                        diagLog("PLACE verify guess=" + guess + " position=" + position +
+                            " clip=" + diagClip(layer) + " isAdjustment=" + isLayer);
                         if (!isLayer) {
+                            diagLog("PLACE fail VERIFY");
                             rollbackLayer(track, startTicks, endTicks, timeline, trackIndex);
                             return false;
                         }
@@ -1548,6 +1885,8 @@
             }
 
             cleanupDonor(project);
+            rememberLayer(project, sequence, item, targetIndex, placedPosition);
+            diagLog("RESULT OK layers=" + insertedLayers.length + " trackAdded=" + (trackAdded ? "yes" : "no"));
 
             var note = skipPreset
                 ? " (without Transform)"
@@ -1562,6 +1901,7 @@
             }
             return response(true, "OK", "Added " + jobs.length + " adjustment layers." + note);
         } catch (e) {
+            diagLog("RESULT FAIL UNEXPECTED_ERROR " + diagError(e));
             cleanupDonor(project);
             if (!restoreInserted()) {
                 return response(false, "UNEXPECTED_ERROR", "An unexpected error occurred. Check the timeline.");
@@ -8270,7 +8610,8 @@
     }
 
     var OpenClick = {
-        version: "1.0.58",
+        version: "1.0.60",
+        prepareLayer: prepareLayer,
         createAdjustmentLayer: createAdjustmentLayer,
         adjustmentLayerOnCuts: adjustmentLayerOnCuts,
         removeAdjustmentLayers: removeAdjustmentLayers,
