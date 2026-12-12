@@ -1,75 +1,115 @@
 <p align="center">
-  <img src="docs/images/icon.png" width="96" alt="openClick icon">
+  <img src="docs/images/icon.png" width="80" alt="">
 </p>
 
 <h1 align="center">openClick</h1>
 
 <p align="center">
-  <b>A fast, native-feeling Adobe Premiere Pro toolbar for one-click timeline editing.</b>
+  <strong>16 timeline tools, keyboard search, and a curve editor for Adobe Premiere Pro.</strong><br>
+  Windows 10 &amp; 11 · Premiere Pro 2022 or later
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ns345543/openClick/releases/latest">
-    <img src="https://img.shields.io/badge/version-1.0.16-2f81f7?style=flat-square" alt="Version 1.0.16">
-  </a>
-  <img src="https://img.shields.io/badge/Premiere%20Pro-2022%2B-9999ff?style=flat-square" alt="Premiere Pro 2022 or newer">
-  <img src="https://img.shields.io/badge/CEP-9%2B-232323?style=flat-square" alt="CEP 9 or newer">
-  <img src="https://img.shields.io/badge/Windows-Setup%20EXE-2ea44f?style=flat-square" alt="Windows Installer">
+  <a href="https://github.com/Ns345543/openClick/releases/latest/download/openClick-Setup.exe"><strong>Download for Windows ↓</strong></a> ·
+  <a href="#install">Install</a> ·
+  <a href="#opensearch">openSearch</a> ·
+  <a href="#tool-reference">Tool reference</a> ·
+  <a href="https://github.com/Ns345543/openClick/releases/latest">Release notes</a>
 </p>
 
----
+![The horizontal openClick toolbar with 16 color-coded tools and a settings gear](docs/images/toolbar.png)
 
-## Features
+Select three clips and click **Adjustment Layer** to give each shot its own layer. Hold **Shift** and click the same button to span all three with one layer. Or press <kbd>Ctrl</kbd> + <kbd>Space</kbd> and type the name of an effect, preset, transition, or tool.
 
-- **openSearch** opens with **Ctrl+Space** when a timeline item is selected. Click outside to dismiss it or use × to clear the query. The Animation switch controls both the opening bounce and suggestion transitions.
+## Install
 
-- **16 Timeline Tools** in a compact, resizable vertical or horizontal toolbar styled like Premiere Pro's native Tools panel.
-- **Modifier Shortcuts**: Every multi-mode button supports **Click**, **Shift+Click**, **Ctrl+Click**, and **Alt+Click** for faster editing without extra buttons.
-- **Customize Everything**: Show/hide tools, drag-and-drop to reorder buttons directly on the toolbar or in Settings, pick custom accent colors, and bind custom keyboard shortcuts.
-- **Floating Native Feedback**: Rounded floating status toasts and 1-second hover previews that stay crisp outside the panel bounds.
+1. [Download openClick-Setup.exe](https://github.com/Ns345543/openClick/releases/latest/download/openClick-Setup.exe) and close Premiere Pro.
+2. Run the installer and choose **Install**.
+3. Reopen Premiere Pro and choose **Window → Extensions → openClick**. Dock the panel beside your timeline or stretch it across the top.
 
----
+The installer adds the extension to `%APPDATA%\Adobe\CEP\extensions\com.openclick2` and enables CEP’s `PlayerDebugMode` for the current user. **Reverb** requires FFmpeg. The other tools work without it.
 
-## Tools at a Glance
+## openSearch
 
-| Tool | Click | Modifier Clicks |
-| :--- | :--- | :--- |
-| **Adjustment Layer** | Add a layer over each selected clip, or match the clip under the playhead | **Shift**: combine across selection · **Ctrl**: per selected clip (multi-cut) · **Alt**: without Transform |
-| **Color Matte** | Pick a color and place it over selection/playhead at sequence resolution | — |
-| **New Sequence** | Create an empty sequence matching the active sequence settings | — |
-| **Staircase / Unstaircase** | Step selected clips upward track-by-track | **Shift**: video only · **Alt**: flatten down · **Shift+Alt**: flatten video only |
-| **Freeze Frame** | Freeze clip on the playhead frame | **Shift**: hold frame from playhead |
-| **Fit to Frame** | Scale selected clips to fit the frame | **Shift**: fill frame · **Alt**: reset scale |
-| **Clip Effects** | Copy effects from the selected clip | **Shift**: paste effects · **Alt**: remove all effects |
-| **QC Check** | Close gaps and mark offline, disabled, or tiny clips | **Shift**: clear QC markers |
-| **Transparency Grid** | Toggle Program Monitor transparency checkerboard | **Alt**: reset to black screen (grid off) |
-| **Nested Clips** | Nest each selected clip individually | **Shift**: nest all into one · **Alt**: unnest back to timeline |
-| **Reverb** | Apply FFmpeg convolution reverb with tail on a free audio track | Configure Space, Size, Mix, Tail & Mute in **Settings** |
-| **Delete Empty Tracks** | Remove all empty video and audio tracks | — |
-| **True Duplicate** | Create an independent, unlinked clone of nested clip(s) | — |
-| **Paste Image** | Save clipboard image to project `openClick Paste` folder & place on timeline | — |
-| **Step Delay** | Stagger stacked clips later per track (`+0`, `+1×`, `+2×`) | **Alt**: stagger upper clips earlier (`+0`, `-1×`, `-2×`) |
-| **Graph Curve** | Toggle the bezier keyframe speed & ease curve editor window with Play preview | **Modes**: **Bake**, **Smart** (keys + handles), or **Handles** |
+Select a clip or another timeline item, then press <kbd>Ctrl</kbd> + <kbd>Space</kbd>. Try **blur** to find video effects or **nest** to see the different nesting commands. With nothing selected, the shortcut leaves the search bar closed.
 
----
+<p align="center">
+  <img src="docs/images/opensearch.png" width="49%" alt="Dark openSearch results for blur, with VR Blur selected">
+  <img src="docs/images/search-light.png" width="49%" alt="White Theme showing Unnest Clips, Nest Each Clip, and Nest All Into One">
+</p>
 
-## Screenshots
+| Key | Action |
+| --- | --- |
+| <kbd>↑</kbd> / <kbd>↓</kbd> | Move through results |
+| <kbd>Tab</kbd> | Cycle through All, Presets, Effects, Transitions, and Tools |
+| <kbd>Enter</kbd> | Apply the highlighted result |
+| <kbd>Esc</kbd> | Close search without applying anything |
 
-| Toolbar & Settings Panel | Hover Previews | Timeline Result |
-| :---: | :---: | :---: |
-| <img src="docs/images/settings-panel.png" width="420" alt="openClick toolbar and 3-tab Settings panel"> | <img src="docs/images/hover-preview.png" width="240" alt="Floating rounded hover preview tooltip"> | <img src="docs/images/timeline.png" width="320" alt="Adjustment layers aligned on V2 above V1 clips"> |
+Click **×** to clear the query or click outside to dismiss the bar. In **Settings → Options → openSearch**, choose **White Theme**, open at the mouse cursor, or turn off **Animation** to disable both the opening bounce and the suggestion transitions.
 
----
+## Adjustment layers
 
-## Download & Install (Windows)
+![Premiere timeline with three separate adjustment layers on V2 aligned to the cuts on V1](docs/images/timeline.png)
 
-1. Download [**openClick-Setup.exe**](https://github.com/Ns345543/openClick/releases/latest/download/openClick-Setup.exe) from the [latest release](https://github.com/Ns345543/openClick/releases/latest).
-2. Close Premiere Pro, run `openClick-Setup.exe`, and click **Install** (automatically installs to `%APPDATA%\Adobe\CEP\extensions\com.openclick2` and enables CEP `PlayerDebugMode`).
-3. Launch Premiere Pro and open **Window > Extensions > openClick**.
+Use separate layers for shot-by-shot corrections, a combined layer for a shared look, or short layers centered on cuts for transitions.
 
----
+| Default gesture | Result |
+| --- | --- |
+| Click | One layer per selected video clip. Without a selection, the tool follows the clip under the playhead. |
+| Shift + click | One layer from the start of the first selected clip to the end of the last |
+| Ctrl + click | A short adjustment layer at each eligible cut |
+| Alt + click | Adjustment layers without the bundled Transform preset |
 
-## Requirements
+The first layer in a new project can take a few seconds while Premiere imports the source. When you reopen a sequence, openClick checks for a reusable layer before importing again.
 
-- **Adobe Premiere Pro 2022 (22.0)** or newer
-- **Windows 10 / 11** (64-bit)
+## Graph Curve
+
+![Graph Curve displaying a Cubic In-Out easing curve, its handles, and the preset browser](docs/images/curve.png)
+
+Select a clip with keyframes and open **Graph Curve**. Try **Cubic In-Out** for a move that starts gently, speeds up, and eases to a stop. Drag the handles to change the timing, then use the play button to preview the motion.
+
+Choose **Handles** to adjust the existing keyframes, **Smart** to combine handles with additional keys, or **Bake** to sample the curve into keyframes.
+
+## Tool reference
+
+The toolbar uses these default gestures. You can change them in **Settings → Shortcuts**.
+
+| Tool | Click | Other gestures |
+| --- | --- | --- |
+| [Adjustment Layer](#adjustment-layers) | Match selected clips | Shift combines · Ctrl targets cuts · Alt skips Transform |
+| Color Matte | Choose a color and place a sequence-sized matte | |
+| New Sequence | Create an empty sequence with matching settings | |
+| Staircase / Unstaircase | Step clips up across tracks | Shift limits to video · Alt steps down · Shift+Alt steps video down |
+| Freeze Frame | Freeze the frame at the playhead | Shift starts the hold at the playhead |
+| Fit to Frame | Fit the clip inside the frame | Shift fills the frame · Alt resets scale |
+| Clip Effects | Copy effects | Shift pastes · Alt removes effects |
+| QC Check | Close gaps and flag offline, disabled, or very short clips | Shift clears QC markers |
+| Transparency Grid | Toggle the checkerboard | Alt returns to black |
+| Nested Clips | Nest each clip separately | Shift nests together · Alt unnests |
+| Reverb | Render a reverb tail on a free audio track | Adjust space, size, mix, and tail in Settings |
+| Delete Empty Tracks | Remove empty video and audio tracks | |
+| True Duplicate | Make an independent copy of a nested sequence | |
+| Paste Image | Save the clipboard image in the project’s `openClick Paste` folder and place it on the timeline | |
+| Step Delay | Stagger stacked clips progressively later | Alt staggers them earlier |
+| [Graph Curve](#graph-curve) | Open the keyframe editor | |
+
+## Customize the toolbar
+
+Open the **gear** at the end of the toolbar. Under **Buttons**, drag tools into order, toggle their visibility, or click a color dot to choose a new color. Hidden buttons keep their shortcuts.
+
+<details>
+<summary><strong>View the Buttons panel</strong></summary>
+
+<p align="center">
+  <img src="docs/images/settings-panel.png" width="410" alt="openClick Buttons settings with visibility switches, drag handles, color dots, and Tinted or Solid styles">
+</p>
+
+</details>
+
+## Troubleshooting
+
+- **Ctrl+Space does nothing.** Select an item in the active timeline. Check **Enable openSearch** under **Options** and confirm the assigned key in **Shortcuts**.
+- **Only tools appear in search.** Enable **Search Effects & Presets** under **Options**.
+- **The panel still looks like the previous version.** Close and reopen openClick. If the old search helper is still running, restart Premiere Pro.
+
+[Report an issue](https://github.com/Ns345543/openClick/issues/new) with your Premiere Pro version, openClick version, and the steps that reproduce the problem.
