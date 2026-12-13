@@ -191,7 +191,7 @@
   ];
 
   var STORAGE_KEY = "openClick.settings.v2";
-  var CURRENT_VERSION = "1.0.16";
+  var CURRENT_VERSION = "1.0.17";
   var RELEASES_API = "https://api.github.com/repos/Ns345543/openClick/releases/latest";
   var RELEASES_PAGE = "https://github.com/Ns345543/openClick/releases/latest";
 

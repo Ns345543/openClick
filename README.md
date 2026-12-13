@@ -27,6 +27,8 @@ Select three clips and click **Adjustment Layer** to give each shot its own laye
 2. Run the installer and choose **Install**.
 3. Reopen Premiere Pro and choose **Window → Extensions → openClick**. Dock the panel beside your timeline or stretch it across the top.
 
+![openClick Windows installer showing Premiere status, installation folder, and update controls](docs/images/installer.png)
+
 The installer adds the extension to `%APPDATA%\Adobe\CEP\extensions\com.openclick2` and enables CEP’s `PlayerDebugMode` for the current user. **Reverb** requires FFmpeg. The other tools work without it.
 
 ## openSearch

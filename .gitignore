@@ -1,6 +1,7 @@
 .runtime/
 dist/
-installer/
+installer/*
+!installer/OpenClickSetup.cs
 Presets/Transform motion blur.prfpset
 build/cert.p12
 build/zip/com.openclick2/
