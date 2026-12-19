@@ -13,15 +13,15 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("openClick Installer")]
 [assembly: AssemblyDescription("Installs the openClick CEP extension for Adobe Premiere Pro")]
 [assembly: AssemblyProduct("openClick")]
-[assembly: AssemblyVersion("1.0.17.0")]
-[assembly: AssemblyFileVersion("1.0.17.0")]
+[assembly: AssemblyVersion("1.0.18.0")]
+[assembly: AssemblyFileVersion("1.0.18.0")]
 
 namespace OpenClickSetup
 {
     static class Program
     {
         private const string ExtensionId = "com.openclick2";
-        internal const string AppVersion = "1.0.17";
+        internal const string AppVersion = "1.0.18";
         private static readonly string[] RetiredIds = { "com.openclick", "com.openclick.probe" };
 
         [STAThread]

@@ -8209,7 +8209,7 @@
         return names;
     }
 
-    function addPresetEffectToClip(qClip, clip, matchName, displayName, isAudio, prevLen) {
+    function addPresetEffectToClip(qClip, clip, matchName, displayName, isAudio, prevLen, sequence, target) {
         var names = buildPresetEffectNames(matchName, displayName);
         for (var i = 0; i < names.length; i++) {
             var fx = null;
@@ -8227,11 +8227,24 @@
                 else qClip.addVideoEffect(fx);
             } catch (eAdd) { continue; }
 
-            var afterLen = 0;
-            try { afterLen = clip.components.numItems; } catch (eAl) { afterLen = beforeLen; }
-            if (afterLen > beforeLen) {
-                return findMatchingComponent(clip, matchName, displayName, beforeLen, true) || clip.components[afterLen - 1];
+            // QE can finish inserting an effect before the public component list refreshes.
+            // Re-read the timeline item without inserting another copy of the effect.
+            var node = clipNodeId(clip);
+            for (var poll = 0; poll < 6; poll++) {
+                if (poll) {
+                    $.sleep(20);
+                    var entry = findNestClipOnTrack(sequence, node, isAudio ? "audio" : "video", target.trackIndex);
+                    if (entry && entry.clip) target.clip = clip = entry.clip;
+                }
+                try {
+                    var afterLen = clip.components.numItems;
+                    if (afterLen > beforeLen) {
+                        var added = findMatchingComponent(clip, matchName, displayName, beforeLen, true) || clip.components[afterLen-1];
+                        if (added && propertyCount(added)) return added;
+                    }
+                } catch (eRefresh) {}
             }
+            return null;
         }
         return null;
     }
@@ -8243,12 +8256,12 @@
             if (labels && pRec.parameterId) wantedName = labels[String(pRec.parameterId)] || "";
         }
         var normWanted = normalizeLabel(wantedName);
-        var byIndexOk = (pCount === pListLen) && pRec.index >= 0 && pRec.index < pCount;
+        var byIndexOk = pRec.index >= 0 && pRec.index < pCount;
         if (byIndexOk) {
             var cand = props[pRec.index];
             var candName = "";
             try { candName = normalizeLabel(cand.displayName); } catch (eCn) {}
-            if (!normWanted || !candName || candName === normWanted) return cand;
+            if (candName === normWanted || ((!normWanted || !candName) && pCount === pListLen)) return cand;
         }
         if (normWanted) {
             for (var k = 0; k < pCount; k++) {
@@ -8257,14 +8270,21 @@
                 } catch (eDn) {}
             }
         }
-        return null;
+        // Labels vary with locale and with switches such as Uniform Scale.
+        return byIndexOk && pCount === pListLen ? props[pRec.index] : null;
+    }
+
+    function presetValueMatches(actual, wanted) {
+        if (typeof wanted === "boolean" && typeof actual === "number") return Number(wanted) === actual;
+        if (typeof actual === "boolean" && typeof wanted === "number") return Number(actual) === wanted;
+        return valuesEqual(actual, wanted);
     }
 
     function writeColorOrScalar(domProp, ctrlType, val) {
         if (ctrlType === 5 && (val instanceof Array) && val.length >= 4) {
             try {
                 if (typeof domProp.setColorValue === "function") {
-                    domProp.setColorValue(val[0], val[1], val[2], val[3]);
+                    domProp.setColorValue(val[0], val[1], val[2], val[3], true);
                     return;
                 }
             } catch (eSc) {}
@@ -8465,23 +8485,40 @@
                         var finKeys = domProp.getKeys();
                         if (finKeys && finKeys.length) {
                             var lastReal = findLiveKeyObj(finKeys, intendedTicks[intendedTicks.length - 1]);
-                            if (lastReal) setKeyInterpSafe(domProp, lastReal, intendedInterps[intendedInterps.length - 1] || 5, true);
+                            if (lastReal) setKeyInterpSafe(domProp, lastReal, intendedInterps[intendedInterps.length - 1], true);
                         }
                     } catch (eFinUi) {}
                 }
-            } else if (pRec.staticVal !== null && pRec.staticVal !== undefined) {
-                var cur = null;
-                try { cur = domProp.getValue(); } catch (eGetCur) { cur = null; }
-                try {
-                    if (typeof domProp.isTimeVarying === "function" && domProp.isTimeVarying()) {
-                        domProp.setTimeVarying(false);
+                // Some effects quantize the requested times to sequence frames.
+                var actualKeys = domProp.getKeys();
+                if (!resolvedKfs.length || !actualKeys || actualKeys.length < resolvedKfs.length) return false;
+                var previousTick = null;
+                for (var vi = 0; vi < resolvedKfs.length; vi++) {
+                    var wanted = resolvedKfs[vi];
+                    var actualKey = findLiveKeyObj(actualKeys, wanted.ticks);
+                    if (!actualKey || ticksOf(actualKey) === previousTick) return false;
+                    previousTick = ticksOf(actualKey);
+                    if (!presetValueMatches(domProp.getValueAtKey(actualKey), wanted.kf.val)) {
+                        domProp.setValueAtKey(actualKey, wanted.kf.val, true);
+                        if (!presetValueMatches(domProp.getValueAtKey(actualKey), wanted.kf.val)) return false;
                     }
-                } catch (eTvOff) {}
-                if (!valuesEqual(cur, pRec.staticVal)) {
-                    try { writeColorOrScalar(domProp, pRec.ctrlType, pRec.staticVal); } catch (eVal) {}
                 }
+                return true;
+            }
+            var val = pRec.staticVal;
+            if (val === null || val === undefined) return false;
+            if (domProp.isTimeVarying && domProp.isTimeVarying()) domProp.setTimeVarying(false);
+            var color = pRec.ctrlType === 5 && val instanceof Array;
+            for (var attempt = 0; attempt <= 2; attempt++) {
+                var current = null;
+                try { current = color ? domProp.getColorValue() : domProp.getValue(); } catch (eRead) {}
+                if (current === val || (attempt > 0 && presetValueMatches(current, val))) return true;
+                if (attempt === 2) break;
+                var write = typeof val === "boolean" && typeof current === "number" ? Number(val) : val;
+                try { writeColorOrScalar(domProp, pRec.ctrlType, attempt ? val : write); } catch (eWrite) {}
             }
         } catch (eAll) {}
+        return false;
     }
 
     function applyPremierePreset(recipe) {
@@ -8504,17 +8541,32 @@
             var needVideo = false, needAudio = false;
             var ci;
             for (ci = 0; ci < recipe.components.length; ci++) {
-                if (recipe.components[ci].isAudio) needAudio = true;
+                var source = recipe.components[ci];
+                var saved = source.params || [];
+                var readable = false;
+                for (var si = 0; si < saved.length; si++) {
+                    var param = saved[si];
+                    if (param.isTimeVarying ? (param.keyframes && param.keyframes.length) : param.staticVal != null) {
+                        readable = true;
+                        break;
+                    }
+                }
+                if (!readable) return response(false, "EMPTY_PRESET", "No readable values for " + (source.displayName || source.matchName) + ". Nothing was applied.");
+                if (source.isAudio) needAudio = true;
                 else needVideo = true;
             }
             var targets = collectFxSelection(sequence, needVideo, needAudio);
             if (!targets.length) return response(false, "NO_SELECTION", "Select clip(s) on the timeline first.");
 
-            var applied = 0;
+            var applied = 0, failures = 0, firstFailure = "";
+            function failed(label) {
+                failures++;
+                if (!firstFailure) firstFailure = label || "unknown control";
+            }
             for (var ti = 0; ti < targets.length; ti++) {
                 var tg = targets[ti];
                 var qClip = findQeClipItem(tg.trackIndex, tg.startTicks, tg.endTicks, qeSeq, tg.isAudio, 254016);
-                if (!qClip) continue;
+                if (!qClip) { failed("selected clip"); continue; }
 
                 var clipInTicks = ticksOf(tg.clip.inPoint);
                 var clipOutTicks = ticksOf(tg.clip.outPoint);
@@ -8541,10 +8593,9 @@
                     if (isBuiltin) {
                         domComp = findMatchingComponent(tg.clip, mName, dName, 0, false);
                     } else {
-                        domComp = addPresetEffectToClip(qClip, tg.clip, mName, dName, !!cRec.isAudio, prevLen);
+                        domComp = addPresetEffectToClip(qClip, tg.clip, mName, dName, !!cRec.isAudio, prevLen, sequence, tg);
                     }
-                    if (!domComp) continue;
-                    compApplied = true;
+                    if (!domComp) { failed(dName || mName); continue; }
 
                     if (!isBuiltin) {
                         var instTag = String(cRec.instanceName || recipe.name || "");
@@ -8567,25 +8618,28 @@
                     var pList = cRec.params || [];
                     var pType = cRec.presetType || 0;
 
-                    // Pass 1: apply mode/toggle switches (e.g., Uniform Scale, Sampling) before sliders/keyframes
-                    var pi, pRec, domProp;
-                    for (pi = 0; pi < pList.length; pi++) {
-                        pRec = pList[pi];
-                        if (pRec.isTimeVarying || (pRec.ctrlType !== 4 && pRec.ctrlType !== 7)) continue;
-                        domProp = resolvePresetProp(props, pCount, pList.length, pRec, effMatchName);
-                        if (domProp) applyParamRecipe(domProp, pRec, clipInTicks, clipOutTicks, clipSpanTicks, pType, anchorSpanTicks);
-                    }
-                    // Pass 2: apply remaining static values and animated keyframes
-                    for (pi = 0; pi < pList.length; pi++) {
-                        pRec = pList[pi];
-                        if (!pRec.isTimeVarying && (pRec.ctrlType === 4 || pRec.ctrlType === 7)) continue;
-                        domProp = resolvePresetProp(props, pCount, pList.length, pRec, effMatchName);
-                        if (domProp) applyParamRecipe(domProp, pRec, clipInTicks, clipOutTicks, clipSpanTicks, pType, anchorSpanTicks);
+                    // Apply switches first. Reacquire properties after mode changes.
+                    for (var phase = 0; phase < 2; phase++) {
+                        props = domComp.properties;
+                        pCount = props.numItems;
+                        for (var pi = 0; pi < pList.length; pi++) {
+                            var pRec = pList[pi];
+                            var toggle = !pRec.isTimeVarying && (pRec.ctrlType === 4 || pRec.ctrlType === 7);
+                            if (toggle !== (phase === 0)) continue;
+                            if (!pRec.isTimeVarying && pRec.staticVal == null) continue;
+                            var domProp = resolvePresetProp(props, pCount, cRec.paramCount || pList.length, pRec, effMatchName);
+                            if (domProp && applyParamRecipe(domProp, pRec, clipInTicks, clipOutTicks, clipSpanTicks, pType, anchorSpanTicks)) {
+                                compApplied = true;
+                            } else {
+                                failed((dName || mName) + " / " + (pRec.name || pRec.parameterId || pRec.index));
+                            }
+                        }
                     }
                 }
                 if (compApplied) applied++;
             }
 
+            if (failures) return response(false, "PRESET_PARTIAL", "Preset incomplete. Could not verify " + firstFailure + (failures > 1 ? " and " + (failures-1) + " more." : "."));
             if (!applied) return response(false, "APPLY_PRESET_FAILED", "Could not apply preset \"" + (recipe.name || "") + "\".");
             return response(true, "OK", "Applied preset \"" + (recipe.name || "") + "\" to " + applied + " clip(s).");
         } catch (e) {
@@ -8611,6 +8665,7 @@
 
     var OpenClick = {
         version: "1.0.60",
+        presetRevision: 2,
         prepareLayer: prepareLayer,
         createAdjustmentLayer: createAdjustmentLayer,
         adjustmentLayerOnCuts: adjustmentLayerOnCuts,

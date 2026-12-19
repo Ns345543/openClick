@@ -253,7 +253,7 @@
     var wrappedScript = [
       "(function(){",
       "try{",
-      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.60'){",
+      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.60'||OpenClick.presetRevision!==2){",
       "$.evalFile(new File(" + scriptString(hostPath()) + "));",
       "}",
       "return " + script + ";",
@@ -549,7 +549,7 @@
     var wrappedScript = [
       "(function(){",
       "try{",
-      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.60'){",
+      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.60'||OpenClick.presetRevision!==2){",
       "$.evalFile(new File(" + scriptString(hostPath()) + "));",
       "}",
       "return " + script + ";",

@@ -291,26 +291,56 @@
     tryNext(0);
   }
 
-  // On-demand XML extractor: reads a localized window around `byteHint` (usually
-  // Premiere writes all child ObjectIDs immediately following FilterPresetItem in XML order!)
+  // Object references can span the entire library. Keep byte offsets, not the XML.
+  var indexCache;
+  function offsetsFor(fs, fd, file, stat) {
+    var key = file + "|" + stat.size + "|" + stat.mtimeMs;
+    if (indexCache && indexCache.key === key) return indexCache.map;
+    var map = Object.create(null), pos = 0, tail = "";
+    var buf = Buffer.allocUnsafe(256 * 1024);
+    while (pos < stat.size) {
+      var n = fs.readSync(fd, buf, 0, buf.length, pos);
+      if (!n) break;
+      // Latin-1 preserves byte positions even with multilingual preset names.
+      var text = tail + buf.toString("latin1", 0, n);
+      var rx = /<[\w.-]+\s+[^<>]*?\bObjectID="(\d+)"/g, m;
+      while ((m = rx.exec(text))) map[m[1]] = pos - tail.length + m.index;
+      tail = text.slice(-2048);
+      pos += n;
+    }
+    indexCache = {key:key, map:map};
+    return map;
+  }
+
   function extractPresetRecipe(presetItem) {
     if (!presetItem || !presetItem.filePath || !presetItem.dataRef) return null;
     try {
       var fs = modRequire("fs");
       var fd = fs.openSync(presetItem.filePath, "r");
       var stat = fs.fstatSync(fd);
-      var start = Math.max(0, (presetItem.byteHint || 0) - 16384);
-      var maxWin = 2 * 1024 * 1024; // 2MB window easily holds compound filter preset & params
-      var len = Math.min(maxWin, stat.size - start);
-      var buf = Buffer.allocUnsafe(len);
-      var n = fs.readSync(fd, buf, 0, len, start);
-      fs.closeSync(fd);
-      var xml = buf.toString("utf8", 0, n);
-
+      var offsets = offsetsFor(fs, fd, presetItem.filePath, stat);
+      var chunk, base;
       function grabObject(oid) {
-        var rx = new RegExp("\\t<([A-Za-z0-9_]+)\\s+ObjectID=\"" + oid + "\"[^>]*>([\\s\\S]*?)<\\/\\1>", "m");
-        var m = rx.exec(xml);
-        return m ? { tag: m[1], body: m[2] } : null;
+        var start = offsets[oid], length = 32768;
+        if (start === undefined) throw Error("Missing preset object " + oid);
+        for (;;) {
+          if (!chunk || start < base || start + Math.min(256, stat.size-start) > base + chunk.length || length > chunk.length) {
+            base = start;
+            chunk = Buffer.allocUnsafe(Math.min(length, stat.size-start));
+            chunk = chunk.slice(0, fs.readSync(fd, chunk, 0, chunk.length, start));
+          }
+          var at = start-base;
+          var header = /^<([\w.-]+)\s/.exec(chunk.toString("utf8", at, at+256));
+          if (!header) throw Error("Invalid preset object");
+          var end = chunk.indexOf("</" + header[1] + ">", at);
+          if (end >= 0) {
+            var body = chunk.toString("utf8", at, end);
+            return { tag:header[1], body:body.slice(body.indexOf(">")+1) };
+          }
+          if (base+chunk.length >= stat.size || !chunk.length || length >= stat.size) throw Error("Incomplete preset");
+          chunk = null;
+          length *= 2;
+        }
       }
 
       function tagVal(body, tag) {
@@ -384,10 +414,12 @@
         var presetType = parseInt(tagVal(fp.body, "Type"), 10) || 0;
 
         var params = [];
-        var pRx = /<Param[^>]+Index="(\d+)"[^>]+ObjectRef="(\d+)"/g;
+        var pRx = /<Param\b(?=[^>]*\bIndex="(\d+)")(?=[^>]*\bObjectRef="(\d+)")[^>]*>/g;
+        var paramCount = 0;
         var pm;
         while ((pm = pRx.exec(comp.body)) !== null) {
           var pIdx = parseInt(pm[1], 10);
+          paramCount = Math.max(paramCount, pIdx + 1);
           var pObj = grabObject(pm[2]);
           if (!pObj) continue;
           if (/ArbVideoComponentParam/i.test(pObj.tag)) continue;
@@ -399,7 +431,7 @@
           var isPointTag = /PointComponentParam/i.test(pObj.tag) || pCtrl === 6;
           var pName = tagVal(pObj.body, "Name");
           var pId = tagVal(pObj.body, "ParameterID");
-          var isTV = tagVal(pObj.body, "IsTimeVarying") === "true";
+          var isTV = /^\s*(true|1)\s*$/i.test(tagVal(pObj.body, "IsTimeVarying"));
           var startKf = tagVal(pObj.body, "StartKeyframe");
           var curVal = tagVal(pObj.body, "CurrentValue");
           var kfRaw = tagVal(pObj.body, "Keyframes");
@@ -447,7 +479,8 @@
             if (sCols.length >= 2) {
               staticVal = parseParamValue(sCols[1], pCtrl, false);
             }
-          } else if (curVal) {
+          }
+          if (staticVal === null && curVal) {
             staticVal = parseParamValue(curVal, pCtrl, isPointTag);
           }
 
@@ -469,6 +502,7 @@
           instanceName: instanceName,
           presetType: presetType,
           anchorSpan: Math.max(0, anchorOut - anchorIn),
+          paramCount: paramCount,
           params: params
         });
       }
@@ -476,6 +510,8 @@
       return { name: presetItem.name, components: components };
     } catch (e) {
       return null;
+    } finally {
+      if (fd !== undefined) try { fs.closeSync(fd); } catch (_) {}
     }
   }
 
