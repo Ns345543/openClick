@@ -973,7 +973,7 @@ namespace OpenClickSearch
             footGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             footGrid.Children.Add(new TextBlock
             {
-                Text = "Enter: Apply  \u00b7  \u2191/\u2193: Select  \u00b7  Tab: Filter  \u00b7  Esc: Close",
+                Text = "Enter: Apply    Ctrl+Enter: Adjustment layer    Tab: Filter",
                 FontSize = 10.5,
                 Foreground = TextFaint,
                 VerticalAlignment = VerticalAlignment.Center
@@ -1749,7 +1749,7 @@ namespace OpenClickSearch
             }
         }
 
-        private void ExecuteMatch(CatalogItem it)
+        private void ExecuteMatch(CatalogItem it, bool onLayer = false)
         {
             HideSpotlight(true);
             var payload = new Dictionary<string, object>
@@ -1762,6 +1762,7 @@ namespace OpenClickSearch
                 { "fxName", it.fxName },
                 { "filePath", it.filePath },
                 { "dataRef", it.dataRef },
+                { "onLayer", onLayer },
                 { "byteHint", it.byteHint }
             };
             Program.Emit("RUN:" + _json.Serialize(payload));
@@ -1810,7 +1811,7 @@ namespace OpenClickSearch
                 e.Handled = true;
                 if (_matches.Count > 0 && _selectedIdx >= 0 && _selectedIdx < _matches.Count)
                 {
-                    ExecuteMatch(_matches[_selectedIdx]);
+                    ExecuteMatch(_matches[_selectedIdx], ctrl && !alt && !shift);
                 }
             }
             else if (e.Key == Key.Tab && !alt && !ctrl)

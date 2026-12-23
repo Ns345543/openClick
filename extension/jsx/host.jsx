@@ -1562,7 +1562,7 @@
         return true;
     }
 
-    function createAdjustmentLayer(donorHint, combined, presetHint, skipPreset) {
+    function createAdjustmentLayer(donorHint, combined, presetHint, skipPreset, searchAction) {
         var insertedLayers = [];
         var trackAdded = false;
         var usedLegacyTransform = false;
@@ -1885,6 +1885,18 @@
             }
 
             cleanupDonor(project);
+            if (searchAction) {
+                var placed = getClipAt(targetTrack, placedPosition);
+                if (!placed || !placed.isAdjustmentLayer()) return fail("LAYER_FAILED", "Cannot locate the new layer.");
+                var actionResult = searchAction([{clip:placed, trackIndex:targetIndex, isAudio:false,
+                    startTicks:job.startTicks, endTicks:job.endTicks}]);
+                if (actionResult.indexOf('"ok":true') < 0) {
+                    restoreInserted();
+                    return actionResult;
+                }
+                rememberLayer(project, sequence, item, targetIndex, placedPosition);
+                return actionResult;
+            }
             rememberLayer(project, sequence, item, targetIndex, placedPosition);
             diagLog("RESULT OK layers=" + insertedLayers.length + " trackAdded=" + (trackAdded ? "yes" : "no"));
 
@@ -8095,7 +8107,13 @@
         }
     }
 
-    function applyPremiereFx(kind, fxName) {
+    function applyPremiereFx(kind, fxName, donor, directTargets) {
+        if (donor != null) {
+            if (kind !== "videoEffect") return response(false, "VIDEO_ONLY", "Adjustment layers support video effects and video presets only.");
+            return createAdjustmentLayer(donor, true, null, true, function (layers) {
+                return applyPremiereFx(kind, fxName, null, layers);
+            });
+        }
         try {
             var project = null;
             try { project = app.project; } catch (eP) { project = null; }
@@ -8111,7 +8129,7 @@
 
             var isAudio = (kind === "audioEffect" || kind === "audioTransition");
             var isTrans = (kind === "videoTransition" || kind === "audioTransition");
-            var targets = collectFxSelection(sequence, !isAudio, isAudio);
+            var targets = directTargets || collectFxSelection(sequence, !isAudio, isAudio);
             if (!targets.length) {
                 return response(false, "NO_SELECTION", "Select a " + (isAudio ? "audio" : "video") + " clip first.");
             }
@@ -8209,6 +8227,18 @@
         return names;
     }
 
+    // Fixed components can follow user effects (especially on graphics).
+    // Count occurrences by effect identity, independently of the stack index.
+    function presetInstances(clip, matchName, displayName) {
+        var list = [];
+        for (var i = 0; i < clip.components.numItems; i++) {
+            var c = clip.components[i];
+            if ((matchName && String(c.matchName) === matchName) ||
+                (displayName && String(c.displayName) === displayName)) list.push(c);
+        }
+        return list;
+    }
+
     function addPresetEffectToClip(qClip, clip, matchName, displayName, isAudio, prevLen, sequence, target) {
         var names = buildPresetEffectNames(matchName, displayName);
         for (var i = 0; i < names.length; i++) {
@@ -8227,6 +8257,7 @@
                 else qClip.addVideoEffect(fx);
             } catch (eAdd) { continue; }
 
+            target.insertAccepted = true;
             // QE can finish inserting an effect before the public component list refreshes.
             // Re-read the timeline item without inserting another copy of the effect.
             var node = clipNodeId(clip);
@@ -8239,8 +8270,8 @@
                 try {
                     var afterLen = clip.components.numItems;
                     if (afterLen > beforeLen) {
-                        var added = findMatchingComponent(clip, matchName, displayName, beforeLen, true) || clip.components[afterLen-1];
-                        if (added && propertyCount(added)) return added;
+                        var added = presetInstances(clip, matchName, displayName)[target.ordinal];
+                        if (added && (target.deferValues || propertyCount(added))) return added;
                     }
                 } catch (eRefresh) {}
             }
@@ -8507,7 +8538,7 @@
             }
             var val = pRec.staticVal;
             if (val === null || val === undefined) return false;
-            if (domProp.isTimeVarying && domProp.isTimeVarying()) domProp.setTimeVarying(false);
+            try { if (domProp.isTimeVarying()) domProp.setTimeVarying(false); } catch (eStatic) {}
             var color = pRec.ctrlType === 5 && val instanceof Array;
             for (var attempt = 0; attempt <= 2; attempt++) {
                 var current = null;
@@ -8521,7 +8552,16 @@
         return false;
     }
 
-    function applyPremierePreset(recipe) {
+    var pendingSearchPresets = {};
+    function finishSearchPreset(token) {
+        var job = pendingSearchPresets[token];
+        delete pendingSearchPresets[token];
+        if (!job || !app.project.activeSequence || app.project.activeSequence.sequenceID !== job.sequenceID)
+            return response(false, "STALE_PRESET", "Sequence changed. Preset values were not applied.");
+        return applyPremierePreset(job.recipe, null, false, job.targets, job);
+    }
+
+    function applyPremierePreset(recipe, donor, defer, directTargets, finishing) {
         try {
             if (!recipe || !recipe.components || !recipe.components.length) {
                 return response(false, "EMPTY_PRESET", "Preset contains no applicable components.");
@@ -8555,18 +8595,36 @@
                 if (source.isAudio) needAudio = true;
                 else needVideo = true;
             }
-            var targets = collectFxSelection(sequence, needVideo, needAudio);
+            if (donor != null) {
+                if (needAudio) return response(false, "VIDEO_ONLY", "Presets containing audio cannot go on an adjustment layer.");
+                return createAdjustmentLayer(donor, true, null, true, function (layers) {
+                    return applyPremierePreset(recipe, null, defer, layers);
+                });
+            }
+            var targets = directTargets || collectFxSelection(sequence, needVideo, needAudio);
             if (!targets.length) return response(false, "NO_SELECTION", "Select clip(s) on the timeline first.");
 
-            var applied = 0, failures = 0, firstFailure = "";
+            var applied = 0, failures = finishing ? finishing.failures : 0, firstFailure = finishing ? finishing.firstFailure : "";
             function failed(label) {
                 failures++;
                 if (!firstFailure) firstFailure = label || "unknown control";
             }
             for (var ti = 0; ti < targets.length; ti++) {
                 var tg = targets[ti];
-                var qClip = findQeClipItem(tg.trackIndex, tg.startTicks, tg.endTicks, qeSeq, tg.isAudio, 254016);
-                if (!qClip) { failed("selected clip"); continue; }
+                var qClip = null;
+                if (finishing) {
+                    var live = findNestClipOnTrack(sequence, tg.searchNode, tg.isAudio ? "audio" : "video", tg.trackIndex);
+                    if (!live || Number(live.clip.components.numItems) !== tg.expectedCount) { failed("changed clip"); continue; }
+                    tg.clip = live.clip;
+                } else {
+                    qClip = findQeClipItem(tg.trackIndex, tg.startTicks, tg.endTicks, qeSeq, tg.isAudio, 254016);
+                    if (!qClip) { failed("selected clip"); continue; }
+                    tg.searchNode = clipNodeId(tg.clip);
+                    tg.effectSlots = [];
+                    tg.deferValues = defer;
+                    tg.initialCounts = {};
+                    tg.expectedCount = Number(tg.clip.components.numItems);
+                }
 
                 var clipInTicks = ticksOf(tg.clip.inPoint);
                 var clipOutTicks = ticksOf(tg.clip.outPoint);
@@ -8592,12 +8650,27 @@
                     var domComp = null;
                     if (isBuiltin) {
                         domComp = findMatchingComponent(tg.clip, mName, dName, 0, false);
+                    } else if (finishing) {
+                        var slot = tg.effectSlots[ci];
+                        if (slot) domComp = presetInstances(tg.clip, mName, dName)[slot.ordinal];
                     } else {
+                        var identity = "$" + (mName || dName);
+                        if (tg.initialCounts[identity] === undefined)
+                            tg.initialCounts[identity] = presetInstances(tg.clip, mName, dName).length;
+                        tg.ordinal = tg.initialCounts[identity];
+                        tg.insertAccepted = false;
                         domComp = addPresetEffectToClip(qClip, tg.clip, mName, dName, !!cRec.isAudio, prevLen, sequence, tg);
+                        if (tg.insertAccepted) {
+                            tg.effectSlots[ci] = {ordinal:tg.ordinal};
+                            tg.initialCounts[identity]++;
+                            tg.expectedCount++;
+                            // Premiere may publish the new component only after evalScript returns.
+                            if (defer && !domComp) continue;
+                        }
                     }
                     if (!domComp) { failed(dName || mName); continue; }
 
-                    if (!isBuiltin) {
+                    if (!defer && !isBuiltin) {
                         var instTag = String(cRec.instanceName || recipe.name || "");
                         if (instTag) {
                             var curCompDn = "";
@@ -8624,6 +8697,9 @@
                         pCount = props.numItems;
                         for (var pi = 0; pi < pList.length; pi++) {
                             var pRec = pList[pi];
+                            // Write static values immediately and verify again after initialization.
+                            // Animated controls must be keyed only once.
+                            if (defer && pRec.isTimeVarying) continue;
                             var toggle = !pRec.isTimeVarying && (pRec.ctrlType === 4 || pRec.ctrlType === 7);
                             if (toggle !== (phase === 0)) continue;
                             if (!pRec.isTimeVarying && pRec.staticVal == null) continue;
@@ -8631,6 +8707,8 @@
                             if (domProp && applyParamRecipe(domProp, pRec, clipInTicks, clipOutTicks, clipSpanTicks, pType, anchorSpanTicks)) {
                                 compApplied = true;
                             } else {
+                                if (defer) continue;
+                                diagLog("PRESET failed " + mName + " property=" + pRec.name + " wanted=" + pRec.staticVal + " controls=" + pCount);
                                 failed((dName || mName) + " / " + (pRec.name || pRec.parameterId || pRec.index));
                             }
                         }
@@ -8639,11 +8717,24 @@
                 if (compApplied) applied++;
             }
 
+            if (defer) {
+                var ready = [];
+                for (var ri = 0; ri < targets.length; ri++) {
+                    if (targets[ri].expectedCount && (targets[ri].effectSlots.length || !failures)) ready.push(targets[ri]);
+                }
+                if (!ready.length) return response(false, "PRESET_FAILED", "Could not prepare " + firstFailure + ".");
+
+                var token = String(new Date().getTime()) + "-" + String(Math.random());
+                pendingSearchPresets[token] = {sequenceID:sequence.sequenceID, recipe:recipe, targets:ready,
+                    failures:failures, firstFailure:firstFailure};
+                return response(true, "PRESET_PENDING", token);
+            }
             if (failures) return response(false, "PRESET_PARTIAL", "Preset incomplete. Could not verify " + firstFailure + (failures > 1 ? " and " + (failures-1) + " more." : "."));
             if (!applied) return response(false, "APPLY_PRESET_FAILED", "Could not apply preset \"" + (recipe.name || "") + "\".");
             return response(true, "OK", "Applied preset \"" + (recipe.name || "") + "\" to " + applied + " clip(s).");
         } catch (e) {
-            return response(false, "UNEXPECTED_ERROR", "Preset application failed.");
+            diagLog("PRESET " + diagError(e));
+            return response(false, "UNEXPECTED_ERROR", "Preset application failed. " + diagError(e));
         }
     }
 
@@ -8665,7 +8756,7 @@
 
     var OpenClick = {
         version: "1.0.60",
-        presetRevision: 2,
+        presetRevision: 4,
         prepareLayer: prepareLayer,
         createAdjustmentLayer: createAdjustmentLayer,
         adjustmentLayerOnCuts: adjustmentLayerOnCuts,
@@ -8693,6 +8784,7 @@
         stepDelay: stepDelay,
         listPremiereFx: listPremiereFx,
         applyPremiereFx: applyPremiereFx,
+        finishSearchPreset: finishSearchPreset,
         applyPremierePreset: applyPremierePreset,
         hasTimelineSelection: hasTimelineSelection
     };

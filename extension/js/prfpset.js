@@ -431,7 +431,8 @@
           var isPointTag = /PointComponentParam/i.test(pObj.tag) || pCtrl === 6;
           var pName = tagVal(pObj.body, "Name");
           var pId = tagVal(pObj.body, "ParameterID");
-          var isTV = /^\s*(true|1)\s*$/i.test(tagVal(pObj.body, "IsTimeVarying"));
+          var timingFlag = tagVal(pObj.body, "IsTimeVarying");
+          var isTV = /^\s*(true|1)\s*$/i.test(timingFlag);
           var startKf = tagVal(pObj.body, "StartKeyframe");
           var curVal = tagVal(pObj.body, "CurrentValue");
           var kfRaw = tagVal(pObj.body, "Keyframes");
@@ -439,7 +440,7 @@
           // Parse keyframe tuples from Premiere XML:
           // "<ticks>,<val>,<interpMode>,..." separated by ';'
           var keyframes = [];
-          if (isTV && kfRaw) {
+          if ((isTV || !timingFlag) && kfRaw) {
             var entries = kfRaw.split(";");
             for (var ki = 0; ki < entries.length; ki++) {
               var e = entries[ki].replace(/^\s+|\s+$/g, "");
@@ -489,7 +490,7 @@
             parameterId: pId,
             name: pName,
             ctrlType: pCtrl,
-            isTimeVarying: isTV && keyframes.length > 0,
+            isTimeVarying: keyframes.length > 0,
             staticVal: staticVal,
             keyframes: keyframes
           });

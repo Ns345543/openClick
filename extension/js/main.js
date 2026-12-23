@@ -253,7 +253,7 @@
     var wrappedScript = [
       "(function(){",
       "try{",
-      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.60'||OpenClick.presetRevision!==2){",
+      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.60'||OpenClick.presetRevision!==4){",
       "$.evalFile(new File(" + scriptString(hostPath()) + "));",
       "}",
       "return " + script + ";",
@@ -549,7 +549,7 @@
     var wrappedScript = [
       "(function(){",
       "try{",
-      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.60'||OpenClick.presetRevision!==2){",
+      "if(typeof OpenClick==='undefined'||OpenClick.version!=='1.0.60'||OpenClick.presetRevision!==4){",
       "$.evalFile(new File(" + scriptString(hostPath()) + "));",
       "}",
       "return " + script + ";",
@@ -1162,6 +1162,7 @@
       else if (payload.modeId) runShortcutMode(payload.modeId);
       return;
     }
+    var layer = payload.onLayer ? scriptString(donorPath()) : "null";
     if (payload.kind === "preset") {
       var prf = window.OpenClickPrfpset;
       var recipe = prf && typeof prf.extractPresetRecipe === "function" ? prf.extractPresetRecipe(payload) : null;
@@ -1169,16 +1170,27 @@
         showNotice("Could not read preset data from .prfpset.", "error");
         return;
       }
-      evalHostJson("OpenClick.applyPremierePreset(" + JSON.stringify(recipe) + ")", 20000, function (res) {
+      function reportPreset(res) {
+        try {
+          window.require("fs").appendFileSync(window.require("path").join(process.env.APPDATA, "openClick", "preset-status.log"),
+            new Date().toISOString() + " " + JSON.stringify([payload.name, res && res.code, res && res.message]) + "\n");
+        } catch (logError) {}
         if (res && res.ok) showNotice(res.message || ("Applied preset \"" + payload.name + "\"."), "ok");
         else showNotice((res && res.message) || "Select a clip on timeline first.", "error");
+      }
+      evalHostJson("OpenClick.applyPremierePreset(" + JSON.stringify(recipe) + ", " + layer + ", true)", 60000, function (res) {
+        if (!res || res.code !== "PRESET_PENDING") return reportPreset(res);
+        // Let Premiere initialize the newly added components before writing values.
+        setTimeout(function () {
+          evalHostJson("OpenClick.finishSearchPreset(" + scriptString(res.message) + ")", 30000, reportPreset);
+        }, 150);
       });
       return;
     }
     if (payload.fxName) {
       evalHostJson(
-        "OpenClick.applyPremiereFx(" + scriptString(payload.kind) + ", " + scriptString(payload.fxName) + ")",
-        15000,
+        "OpenClick.applyPremiereFx(" + scriptString(payload.kind) + ", " + scriptString(payload.fxName) + ", " + layer + ")",
+        payload.onLayer ? 60000 : 15000,
         function (res) {
           if (res && res.ok) showNotice(res.message || ("Applied \"" + payload.name + "\"."), "ok");
           else showNotice((res && res.message) || "Select a clip on timeline first.", "error");
